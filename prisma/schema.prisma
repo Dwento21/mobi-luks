@@ -1,0 +1,154 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email         String   @unique
+  password_hash String
+  is_admin      Boolean  @default(false)
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime @default(now()) @db.Timestamptz(6)
+  orders        Order[]
+  profile       Profile?
+  reset_tokens  PasswordResetToken[]
+  favorites     Favorite[]
+
+  @@map("users")
+}
+
+model Profile {
+  user_id    String   @id @db.Uuid
+  first_name String?
+  last_name  String?
+  phone      String?  @unique
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@map("profiles")
+}
+
+model Product {
+  id              BigInt      @id @default(autoincrement())
+  slug            String?     @unique
+  name            String
+  description     String?
+  category        String      @default("other")
+  brand           String?
+  price           Decimal     @default(0) @db.Decimal(12, 2)
+  old_price       Decimal?    @db.Decimal(12, 2)
+  stock_quantity  Int         @default(0)
+  is_active       Boolean     @default(true)
+  rating          Decimal     @default(0) @db.Decimal(3, 2)
+  reviews_count   Int         @default(0)
+  image_url       String?
+  images          String[]    @default([])
+  badge           String?
+  specs           Json?       @default("{}")
+  features        String[]    @default([])
+  colors          String[]    @default([])
+  storage_options String[]    @default([])
+  created_at      DateTime    @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime    @default(now()) @db.Timestamptz(6)
+  order_items     OrderItem[]
+  favorites       Favorite[]
+
+  @@index([brand], map: "idx_products_brand")
+  @@index([category], map: "idx_products_category")
+  @@index([is_active], map: "idx_products_is_active")
+  @@map("products")
+}
+
+model Order {
+  id                     BigInt      @id @default(autoincrement())
+  order_number           String      @unique
+  user_id                String?     @db.Uuid
+  customer_name          String?
+  customer_email         String?
+  customer_phone         String?
+  payment_method         String?
+  delivery_method        String?
+  shipping_city          String?
+  shipping_branch        String?
+  shipping_city_ref      String?
+  shipping_warehouse_ref String?
+  shipping_street        String?
+  shipping_house         String?
+  shipping_apt           String?
+  status                 String      @default("Очікує в обробці")
+  total_amount           Decimal     @default(0) @db.Decimal(12, 2)
+  items_count            Int         @default(0)
+  created_at             DateTime    @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime    @default(now()) @updatedAt @db.Timestamptz(6)
+  items                  OrderItem[]
+  user                   User?       @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+
+  @@index([created_at(sort: Desc)], map: "idx_orders_created_at")
+  @@index([status], map: "idx_orders_status")
+  @@index([user_id], map: "idx_orders_user_id")
+  @@map("orders")
+}
+
+model OrderItem {
+  id               BigInt   @id @default(autoincrement())
+  order_id         BigInt
+  product_id       BigInt?
+  quantity         Int      @default(1)
+  price            Decimal  @default(0) @db.Decimal(12, 2)
+  product_name     String?
+  product_image    String?
+  selected_color   String?
+  selected_storage String?
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  order            Order    @relation(fields: [order_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  products         Product? @relation(fields: [product_id], references: [id], onUpdate: NoAction)
+
+  @@index([order_id], map: "idx_order_items_order_id")
+  @@index([product_id], map: "idx_order_items_product_id")
+  @@map("order_items")
+}
+
+model ContactMessage {
+  id         BigInt   @id @default(autoincrement())
+  name       String
+  email      String
+  subject    String
+  message    String
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([created_at(sort: Desc)], map: "idx_contact_messages_created_at")
+  @@map("contact_messages")
+}
+
+model PasswordResetToken {
+  id         BigInt    @id @default(autoincrement())
+  user_id    String    @db.Uuid
+  token_hash String    @unique
+  expires_at DateTime  @db.Timestamptz(6)
+  used_at    DateTime? @db.Timestamptz(6)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  user       User      @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([expires_at], map: "idx_password_reset_tokens_expires_at")
+  @@index([user_id], map: "idx_password_reset_tokens_user_id")
+  @@map("password_reset_tokens")
+}
+
+model Favorite {
+  id         BigInt   @id @default(autoincrement())
+  user_id    String   @db.Uuid
+  product_id BigInt
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  product    Product  @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([user_id, product_id], map: "favorites_user_id_product_id_key")
+  @@index([product_id], map: "idx_favorites_product_id")
+  @@index([user_id], map: "idx_favorites_user_id")
+  @@map("favorites")
+}

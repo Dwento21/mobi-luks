@@ -1,0 +1,129 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Loader2, Smartphone } from 'lucide-react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { resetPassword, validateResetToken } from '@/lib/storeApi';
+
+export default function ResetPassword() {
+  const [params] = useSearchParams();
+  const token = useMemo(() => String(params.get('token') || '').trim(), [params]);
+  const [isTokenLoading, setIsTokenLoading] = useState(true);
+  const [isTokenValid, setIsTokenValid] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+
+  useEffect(() => {
+    let ignore = false;
+    async function runValidation() {
+      if (!token) {
+        setIsTokenLoading(false);
+        setIsTokenValid(false);
+        return;
+      }
+      try {
+        const result = await validateResetToken(token);
+        if (!ignore) setIsTokenValid(Boolean(result?.valid));
+      } catch {
+        if (!ignore) setIsTokenValid(false);
+      } finally {
+        if (!ignore) setIsTokenLoading(false);
+      }
+    }
+    runValidation();
+    return () => {
+      ignore = true;
+    };
+  }, [token]);
+
+  const onSubmit = async (e) => {
+    e.preventDefault();
+    if (!password || password.length < 6) {
+      toast.error('Новий пароль має містити мінімум 6 символів');
+      return;
+    }
+    if (password !== confirmPassword) {
+      toast.error('Паролі не співпадають');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await resetPassword(token, password);
+      toast.success('Пароль успішно змінено. Тепер можна увійти.');
+      setPassword('');
+      setConfirmPassword('');
+      setIsTokenValid(false);
+    } catch (error) {
+      toast.error(error?.message || 'Не вдалося змінити пароль');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-[80vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 bg-zinc-50">
+      <div className="max-w-md w-full space-y-8 bg-white p-8 rounded-3xl shadow-sm border border-zinc-200">
+        <div className="text-center">
+          <div className="mx-auto w-12 h-12 bg-orange-500 text-white rounded-xl flex items-center justify-center mb-4">
+            <Smartphone className="w-6 h-6" />
+          </div>
+          <h2 className="text-3xl font-bold text-zinc-900">Скидання пароля</h2>
+        </div>
+
+        {isTokenLoading ? (
+          <div className="py-8 flex items-center justify-center">
+            <Loader2 className="w-6 h-6 animate-spin text-orange-500" />
+          </div>
+        ) : !isTokenValid ? (
+          <div className="space-y-4 text-center">
+            <p className="text-sm text-red-600">Токен недійсний або вже прострочений.</p>
+            <Link to="/forgot-password" className="text-sm font-medium text-orange-500 hover:text-orange-600">
+              Запросити нове посилання
+            </Link>
+          </div>
+        ) : (
+          <form className="space-y-5" onSubmit={onSubmit}>
+            <div>
+              <label htmlFor="password" className="block text-sm font-medium text-zinc-700 mb-1">
+                Новий пароль
+              </label>
+              <Input
+                id="password"
+                type="password"
+                required
+                className="h-12"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+            <div>
+              <label htmlFor="confirmPassword" className="block text-sm font-medium text-zinc-700 mb-1">
+                Підтвердіть пароль
+              </label>
+              <Input
+                id="confirmPassword"
+                type="password"
+                required
+                className="h-12"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+              />
+            </div>
+            <Button type="submit" disabled={isSubmitting} className="w-full h-12 text-lg rounded-xl bg-orange-500 hover:bg-orange-600 text-white">
+              {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Оновити пароль'}
+            </Button>
+          </form>
+        )}
+
+        <div className="text-center text-sm text-zinc-500">
+          <Link to="/login" className="font-medium text-orange-500 hover:text-orange-600">
+            Повернутися до входу
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
