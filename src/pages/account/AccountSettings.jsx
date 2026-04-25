@@ -7,18 +7,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/lib/AuthContext';
 import { updateMyProfile } from '@/lib/storeApi';
+import { normalizeUaPhone } from '@/lib/utils';
 
 const emailRegex = /^\S+@\S+\.\S+$/;
-
-function normalizePhoneForSave(value) {
-  const digits = String(value || '').replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('380')) return `+${digits.slice(0, 12)}`;
-  if (digits.startsWith('0')) return `+38${digits.slice(0, 10)}`;
-  if (digits.startsWith('38')) return `+${digits.slice(0, 12)}`;
-  if (digits.length === 9) return `+380${digits}`;
-  return `+38${digits.slice(0, 10)}`;
-}
 
 export default function AccountSettings() {
   const { user, profile, applyAuthPayload } = useAuth();
@@ -49,7 +40,7 @@ export default function AccountSettings() {
     const firstName = form.firstName.trim();
     const lastName = form.lastName.trim();
     const email = form.email.trim().toLowerCase();
-    const phone = normalizePhoneForSave(form.phone);
+    const phone = normalizeUaPhone(form.phone, { allowEmptyPrefix: false });
 
     if (!firstName) return toast.error("Введіть ім'я");
     if (!lastName) return toast.error('Введіть прізвище');

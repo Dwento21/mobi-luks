@@ -11,6 +11,45 @@ import { addToCart } from '@/lib/cart';
 import { formatUAH } from '@/lib/currency';
 import useFavorites from '@/hooks/useFavorites';
 
+function formatSpecKey(key) {
+  const map = {
+    model: 'Модель',
+    ram: 'ОЗП',
+    processor: 'Процесор',
+    screen: 'Діагональ',
+    display_type: 'Тип матриці',
+    resolution: 'Роздільна здатність',
+    refresh_rate: 'Частота оновлення',
+    camera: 'Камера',
+    battery: 'Батарея',
+    fast_charging: 'Швидка зарядка',
+    nfc: 'NFC',
+    fiveg: '5G',
+    os: 'Операційна система',
+    year: 'Рік випуску',
+    compatibility: 'Сумісність',
+    type: 'Тип',
+    power: 'Потужність',
+    connection: 'Підключення',
+  };
+  return map[key] || key;
+}
+
+function normalizeColorToken(value) {
+  return String(value || '')
+    .toLowerCase()
+    .trim();
+}
+
+function getColorLabel(rawColor) {
+  const token = normalizeColorToken(rawColor);
+  if (token.includes('blue')) return 'Синій';
+  if (token.includes('peach')) return 'Персиковий';
+  if (token.includes('black')) return 'Чорний';
+  if (token.includes('white') || token.includes('wight')) return 'Білий';
+  return String(rawColor || '').trim();
+}
+
 export default function Product() {
   const { slug } = useParams();
   const [product, setProduct] = useState(null);
@@ -37,16 +76,17 @@ export default function Product() {
         }
 
         const all = await fetchProducts();
-        const related = all
-          .filter((p) => p.id !== item.id && p.category === item.category)
-          .slice(0, 4);
+        const related = all.filter((p) => p.id !== item.id && p.category === item.category).slice(0, 4);
 
         if (!ignore) {
+          const variants = Array.isArray(item?.specs?.variants) ? item.specs.variants : [];
+          const firstVariant = variants[0] || null;
+
           setProduct(item);
           setRelatedProducts(related);
           setActiveImage(0);
-          setSelectedColor(item.colors?.[0] || '');
-          setSelectedStorage(item.storage?.[0] || '');
+          setSelectedColor(firstVariant?.color || item.colors?.[0] || '');
+          setSelectedStorage(firstVariant?.storage || item.storage?.[0] || '');
         }
       } catch (e) {
         if (!ignore) setError(e?.message || 'Не вдалося завантажити товар');
@@ -65,6 +105,49 @@ export default function Product() {
     if (!product) return [];
     return product.images?.length ? product.images : [product.image];
   }, [product]);
+
+  const variants = useMemo(() => {
+    const raw = product?.specs?.variants;
+    return Array.isArray(raw) ? raw : [];
+  }, [product]);
+
+  const availableColors = useMemo(() => {
+    if (variants.length) return Array.from(new Set(variants.map((v) => v?.color).filter(Boolean)));
+    return product?.colors || [];
+  }, [product, variants]);
+
+  const availableStorage = useMemo(() => {
+    if (variants.length) return Array.from(new Set(variants.map((v) => v?.storage).filter(Boolean)));
+    return product?.storage || [];
+  }, [product, variants]);
+
+  const selectedVariant = useMemo(() => {
+    if (!variants.length) return null;
+    return (
+      variants.find((variant) => {
+        const byColor = selectedColor ? variant?.color === selectedColor : true;
+        const byStorage = selectedStorage ? variant?.storage === selectedStorage : true;
+        return byColor && byStorage;
+      }) || null
+    );
+  }, [variants, selectedColor, selectedStorage]);
+
+  const currentPrice = Number(selectedVariant?.price ?? product?.price ?? 0);
+  const inStock = (product?.stock || 0) > 0 && product?.inStock !== false;
+  const selectedColorLabel = getColorLabel(selectedColor);
+
+  const colorOptions = useMemo(() => {
+    if (availableColors.length) {
+      return availableColors.map((raw) => ({ raw, label: getColorLabel(raw) }));
+    }
+    return [];
+  }, [availableColors]);
+
+  useEffect(() => {
+    if (!selectedVariant?.image || !images.length) return;
+    const idx = images.findIndex((img) => img === selectedVariant.image);
+    if (idx >= 0 && idx !== activeImage) setActiveImage(idx);
+  }, [selectedVariant?.image, images, activeImage]);
 
   if (isLoading) {
     return (
@@ -124,47 +207,47 @@ export default function Product() {
           <div className="flex items-center gap-4 mb-6">
             <div className="flex items-center gap-1">
               <Star className="w-5 h-5 fill-yellow-400 text-yellow-400" />
-              <span className="font-bold text-zinc-900">{product.rating.toFixed(1)}</span>
-              <span className="text-zinc-500">({product.reviews} відгуків)</span>
+              <span className="font-bold text-zinc-900">{Number(product.rating || 0).toFixed(1)}</span>
+              <span className="text-zinc-500">({product.reviews || 0} відгуків)</span>
             </div>
             <div className="w-1 h-1 bg-zinc-300 rounded-full" />
-            <div className={`flex items-center gap-1 font-medium ${product.inStock ? 'text-green-600' : 'text-red-500'}`}>
-              <Check className="w-4 h-4" /> {product.inStock ? 'В наявності' : 'Немає в наявності'}
+            <div className={`flex items-center gap-1 font-medium ${inStock ? 'text-green-600' : 'text-red-500'}`}>
+              <Check className="w-4 h-4" /> {inStock ? 'В наявності' : 'Немає в наявності'}
             </div>
           </div>
 
           <div className="flex items-end gap-3 mb-8">
-            <span className="text-4xl font-bold text-zinc-900">{formatUAH(product.price)}</span>
+            <span className="text-4xl font-bold text-zinc-900">{formatUAH(currentPrice)}</span>
             {product.oldPrice ? <span className="text-xl text-zinc-400 line-through mb-1">{formatUAH(product.oldPrice)}</span> : null}
           </div>
 
           <Separator className="mb-8" />
 
           <div className="space-y-6 mb-8">
-            {product.colors?.length ? (
+            {availableColors.length ? (
               <div>
-                <h3 className="font-medium text-zinc-900 mb-3">Колір: <span className="text-zinc-500">{selectedColor}</span></h3>
+                <h3 className="font-medium text-zinc-900 mb-3">Колір: <span className="text-zinc-500">{selectedColorLabel || '—'}</span></h3>
                 <div className="flex flex-wrap gap-3">
-                  {product.colors.map((color) => (
+                  {colorOptions.map((color) => (
                     <button
-                      key={color}
-                      onClick={() => setSelectedColor(color)}
+                      key={color.raw}
+                      onClick={() => setSelectedColor(color.raw)}
                       className={`px-4 py-2 rounded-lg border text-sm font-medium transition-all ${
-                        selectedColor === color ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
+                        selectedColor === color.raw ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
                       }`}
                     >
-                      {color}
+                      {color.label}
                     </button>
                   ))}
                 </div>
               </div>
             ) : null}
 
-            {product.storage?.length ? (
+            {availableStorage.length ? (
               <div>
-                <h3 className="font-medium text-zinc-900 mb-3">Памʼять: <span className="text-zinc-500">{selectedStorage}</span></h3>
+                <h3 className="font-medium text-zinc-900 mb-3">Памʼять: <span className="text-zinc-500">{selectedStorage || '—'}</span></h3>
                 <div className="flex flex-wrap gap-3">
-                  {product.storage.map((storage) => (
+                  {availableStorage.map((storage) => (
                     <button
                       key={storage}
                       onClick={() => setSelectedStorage(storage)}
@@ -184,17 +267,24 @@ export default function Product() {
             <div className="flex gap-3 mb-4">
               <Button
                 size="lg"
-                disabled={!product.inStock}
+                disabled={!inStock}
                 onClick={() => {
-                  addToCart(product, {
-                    color: selectedColor || null,
-                    storage: selectedStorage || null,
-                  });
+                  addToCart(
+                    {
+                      ...product,
+                      price: currentPrice,
+                      image: selectedVariant?.image || product.image,
+                    },
+                    {
+                      color: selectedColor || null,
+                      storage: selectedStorage || null,
+                    },
+                  );
                   toast.success(`${product.name} додано до кошика`);
                 }}
                 className="flex-1 bg-blue-600 hover:bg-blue-700 text-white h-14 text-lg rounded-xl shadow-lg shadow-blue-600/20 disabled:opacity-60"
               >
-                {product.inStock ? 'В кошик' : 'Немає в наявності'}
+                {inStock ? 'В кошик' : 'Немає в наявності'}
               </Button>
               <Button
                 type="button"
@@ -204,8 +294,8 @@ export default function Product() {
                   try {
                     const nowFavorite = await toggleFavorite(product.id);
                     toast.success(nowFavorite ? 'Товар додано в обране' : 'Товар прибрано з обраного');
-                  } catch (error) {
-                    toast.error(error?.message || 'Не вдалося оновити обране');
+                  } catch (err) {
+                    toast.error(err?.message || 'Не вдалося оновити обране');
                   }
                 }}
               >
@@ -246,12 +336,14 @@ export default function Product() {
           <TabsContent value="specs">
             {product.specs ? (
               <div className="border rounded-xl overflow-hidden">
-                {Object.entries(product.specs).map(([key, value], idx) => (
-                  <div key={key} className={`flex flex-col sm:flex-row sm:items-center p-4 ${idx % 2 === 0 ? 'bg-zinc-50' : 'bg-white'}`}>
-                    <span className="w-48 font-medium text-zinc-900">{key}</span>
-                    <span className="text-zinc-600">{String(value)}</span>
-                  </div>
-                ))}
+                {Object.entries(product.specs)
+                  .filter(([key]) => key !== 'variants')
+                  .map(([key, value], idx) => (
+                    <div key={key} className={`flex flex-col sm:flex-row sm:items-center p-4 ${idx % 2 === 0 ? 'bg-zinc-50' : 'bg-white'}`}>
+                      <span className="w-48 font-medium text-zinc-900">{formatSpecKey(key)}</span>
+                      <span className="text-zinc-600">{String(value)}</span>
+                    </div>
+                  ))}
               </div>
             ) : (
               <p className="text-zinc-500">Характеристики поки не заповнені.</p>

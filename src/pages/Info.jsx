@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { CheckCircle2, Clock3, CreditCard, HeadphonesIcon, Mail, MapPin, MessageSquare, Phone, RefreshCcw, SendHorizontal, ShieldCheck, Truck, Zap } from 'lucide-react';
+import { FREE_NOVA_POSHTA_THRESHOLD } from '@/lib/commerce';
 import { createContactMessage } from '@/lib/storeApi';
 
 const storeLocations = [
@@ -151,7 +152,7 @@ function DeliveryPage() {
                   <li>Доставка у відділення або поштомат по всій Україні.</li>
                   <li>Термін: 1-3 дні.</li>
                   <li>Вартість: від 80 грн.</li>
-                  <li>Безкоштовно при замовленні від 15 000 грн.</li>
+                  <li>Безкоштовно при замовленні від {FREE_NOVA_POSHTA_THRESHOLD} грн.</li>
                 </ul>
               </article>
               <article>
@@ -266,24 +267,24 @@ function ContactsPage() {
               <h2 className="font-semibold text-zinc-900 mb-1 flex items-center gap-2">
                 <Phone className="w-4 h-4 text-emerald-600" /> Телефони
               </h2>
-              <p className="text-sm text-zinc-600">+38 (044) 123-45-67</p>
-              <p className="text-sm text-zinc-600">+38 (067) 123-45-67</p>
+              <p className="text-sm text-zinc-600">+38 (098) 020-33-33</p>
+              <p className="text-sm text-zinc-600">+38 (068) 020-33-33</p>
             </article>
 
             <article className="bg-white border border-zinc-200 rounded-xl p-4">
               <h2 className="font-semibold text-zinc-900 mb-1 flex items-center gap-2">
                 <Mail className="w-4 h-4 text-violet-600" /> Email
               </h2>
-              <p className="text-sm text-zinc-600">info@mobi-luks.ua</p>
-              <p className="text-sm text-zinc-600">support@mobi-luks.ua</p>
+              <p className="text-sm text-zinc-600">vitaljschik@gmail.com</p>
+              
             </article>
 
             <article className="bg-white border border-zinc-200 rounded-xl p-4">
               <h2 className="font-semibold text-zinc-900 mb-1 flex items-center gap-2">
                 <Clock3 className="w-4 h-4 text-orange-600" /> Графік роботи
               </h2>
-              <p className="text-sm text-zinc-600">Пн-Пт: 09:00 - 20:00</p>
-              <p className="text-sm text-zinc-600">Сб-Нд: 10:00 - 18:00</p>
+              <p className="text-sm text-zinc-600">Пн-Пт: 08:00 - 18:00</p>
+              <p className="text-sm text-zinc-600">Сб-Нд: 08:00 - 17:00</p>
             </article>
           </div>
 

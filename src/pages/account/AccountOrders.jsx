@@ -6,12 +6,7 @@ import { useAuth } from '@/lib/AuthContext';
 import { formatUAH } from '@/lib/currency';
 import { fetchMyOrders } from '@/lib/storeApi';
 import { ORDER_STATUS, getOrderStatusBadgeClass } from '@/lib/orderStatus';
-
-function formatDate(date) {
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) return '—';
-  return parsed.toLocaleDateString('uk-UA', { day: '2-digit', month: 'long', year: 'numeric' });
-}
+import { formatUkDate } from '@/lib/utils';
 
 export default function AccountOrders() {
   const { user } = useAuth();
@@ -84,7 +79,7 @@ export default function AccountOrders() {
                     </div>
                     <div>
                       <div className="text-zinc-500 mb-1">Дата оформлення</div>
-                      <div className="font-medium text-zinc-900">{formatDate(order.date)}</div>
+                      <div className="font-medium text-zinc-900">{formatUkDate(order.date)}</div>
                     </div>
                     <div>
                       <div className="text-zinc-500 mb-1">Загальна сума</div>

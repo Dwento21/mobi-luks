@@ -19,6 +19,7 @@ import Info from './pages/Info';
 import Favorites from './pages/Favorites';
 import Terms from './pages/Terms';
 import Privacy from './pages/Privacy';
+import NotFound from './pages/NotFound';
 
 // Auth & Account
 import Login from './pages/auth/Login';
@@ -72,7 +73,7 @@ export default function App() {
                 <Route path="settings" element={<AccountSettings />} />
                 <Route path="addresses" element={<div className="p-6 text-zinc-500">Мої адреси (в розробці)</div>} />
                 <Route path="wishlist" element={<Favorites />} />
-                <Route path="*" element={<div className="p-6 text-zinc-500">Сторінка в розробці</div>} />
+                <Route path="*" element={<NotFound />} />
               </Route>
             </Route>
           </Route>
@@ -88,9 +89,10 @@ export default function App() {
               <Route path="orders" element={<AdminOrders />} />
               <Route path="products" element={<AdminProducts />} />
               <Route path="customers" element={<AdminCustomers />} />
-              <Route path="*" element={<div className="p-6 text-zinc-500">Сторінка в розробці</div>} />
+              <Route path="*" element={<NotFound />} />
             </Route>
           </Route>
+          <Route path="*" element={<NotFound />} />
         </Routes>
         <Toaster position="bottom-right" />
       </BrowserRouter>

@@ -6,22 +6,38 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { forgotPassword } from '@/lib/storeApi';
 
+function normalizeIdentifier(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (raw.includes('@')) return raw.toLowerCase();
+  return raw;
+}
+
 export default function ForgotPassword() {
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [devToken, setDevToken] = useState('');
+  const [devLink, setDevLink] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-    if (!/\S+@\S+\.\S+/.test(normalizedEmail)) {
-      toast.error('Вкажіть коректний email');
+    const normalizedIdentifier = normalizeIdentifier(identifier);
+    if (!normalizedIdentifier) {
+      toast.error('Вкажіть email або номер телефону');
       return;
     }
 
     setIsLoading(true);
+    setDevToken('');
+    setDevLink('');
     try {
-      await forgotPassword(normalizedEmail);
-      toast.success('Якщо email існує, інструкцію для скидання вже надіслано');
+      const response = await forgotPassword(normalizedIdentifier);
+      toast.success(response?.message || 'Інструкцію для скидання пароля надіслано');
+
+      const token = response?.debug?.token || '';
+      const resetUrl = response?.debug?.resetUrl || '';
+      if (token) setDevToken(token);
+      if (resetUrl) setDevLink(resetUrl);
     } catch (error) {
       toast.error(error?.message || 'Не вдалося надіслати запит на скидання пароля');
     } finally {
@@ -37,30 +53,40 @@ export default function ForgotPassword() {
             <Smartphone className="w-6 h-6" />
           </div>
           <h2 className="text-3xl font-bold text-zinc-900">Забули пароль?</h2>
-          <p className="mt-2 text-sm text-zinc-500">Введіть email, і ми надішлемо посилання для відновлення.</p>
+          <p className="mt-2 text-sm text-zinc-500">Введіть email або телефон, щоб отримати одноразовий токен/код для скидання.</p>
         </div>
 
         <form className="space-y-5" onSubmit={handleSubmit}>
           <div>
-            <label htmlFor="email" className="block text-sm font-medium text-zinc-700 mb-1">
-              Email
+            <label htmlFor="identifier" className="block text-sm font-medium text-zinc-700 mb-1">
+              Email або телефон
             </label>
             <Input
-              id="email"
-              type="email"
-              autoComplete="email"
+              id="identifier"
               required
               className="h-12"
-              placeholder="you@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com або +380..."
+              value={identifier}
+              onChange={(event) => setIdentifier(event.target.value)}
             />
           </div>
 
           <Button type="submit" disabled={isLoading} className="w-full h-12 text-lg rounded-xl bg-orange-500 hover:bg-orange-600 text-white">
-            {isLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Надіслати посилання'}
+            {isLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Надіслати код'}
           </Button>
         </form>
+
+        {(devToken || devLink) && (
+          <div className="rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm">
+            <p className="font-semibold text-zinc-900 mb-2">Тестовий режим (dev)</p>
+            {devToken ? <p className="break-all">Код/токен: <span className="font-mono">{devToken}</span></p> : null}
+            {devLink ? (
+              <p className="mt-1 break-all">
+                Посилання: <a className="text-orange-600 hover:underline" href={devLink}>{devLink}</a>
+              </p>
+            ) : null}
+          </div>
+        )}
 
         <div className="text-center text-sm text-zinc-500">
           <Link to="/login" className="font-medium text-orange-500 hover:text-orange-600">

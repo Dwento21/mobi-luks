@@ -239,7 +239,7 @@ export default function Layout() {
             <p className="text-sm mb-4">Світ мобільного спілкування.</p>
             <div className="flex items-center gap-2 text-sm">
               <Phone className="w-4 h-4" />
-              <span>+38 (050) 123-45-67</span>
+              <span>+38 (098) 020-33-33</span>
             </div>
           </div>
           <div>

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import { API_BASE, AUTH_TOKEN_KEY } from '@/lib/storeApi';
+import { API_BASE } from '@/lib/storeApi';
 
 const AuthContext = createContext({
   session: null,
@@ -14,24 +14,11 @@ const AuthContext = createContext({
   isLoading: true,
 });
 
-function getStoredToken() {
-  if (typeof window === 'undefined') return '';
-  return window.localStorage.getItem(AUTH_TOKEN_KEY) || '';
-}
-
-function setStoredToken(token) {
-  if (typeof window === 'undefined') return;
-  if (token) window.localStorage.setItem(AUTH_TOKEN_KEY, token);
-  else window.localStorage.removeItem(AUTH_TOKEN_KEY);
-}
-
-async function authFetch(path, { method = 'GET', token, body } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (token) headers.Authorization = `Bearer ${token}`;
-
+async function authFetch(path, { method = 'GET', body } = {}) {
   const response = await fetch(`${API_BASE}${path}`, {
     method,
-    headers,
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
     body: body ? JSON.stringify(body) : undefined,
   });
 
@@ -39,6 +26,7 @@ async function authFetch(path, { method = 'GET', token, body } = {}) {
   if (!response.ok) {
     throw new Error(payload?.error || 'Auth request failed');
   }
+
   return payload;
 }
 
@@ -48,47 +36,39 @@ export const AuthProvider = ({ children }) => {
   const [profile, setProfile] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const applyAuthPayload = (payload, tokenOverride) => {
-    const tokenToUse = tokenOverride || session?.access_token || getStoredToken();
-    if (tokenToUse) setSession({ access_token: tokenToUse });
-    setUser(payload?.user || null);
+  const applyAuthPayload = (payload) => {
+    const nextUser = payload?.user || null;
+    setSession(nextUser ? { authenticated: true } : null);
+    setUser(nextUser);
     setProfile(payload?.profile || null);
   };
 
+  const clearAuthState = () => {
+    setSession(null);
+    setUser(null);
+    setProfile(null);
+  };
+
   const refreshSession = async () => {
-    const token = getStoredToken();
-    if (!token) {
-      setSession(null);
-      setUser(null);
-      setProfile(null);
+    try {
+      const payload = await authFetch('/api/auth/me');
+      applyAuthPayload(payload);
+      return payload;
+    } catch {
+      clearAuthState();
       return null;
     }
-
-    const payload = await authFetch('/api/auth/me', { token });
-    applyAuthPayload(payload, token);
-    return payload;
   };
 
   useEffect(() => {
     let ignore = false;
-    const token = getStoredToken();
-    if (!token) {
-      setIsLoading(false);
-      return;
-    }
 
     (async () => {
       try {
-        const payload = await authFetch('/api/auth/me', { token });
-        if (ignore) return;
-        applyAuthPayload(payload, token);
+        const payload = await authFetch('/api/auth/me');
+        if (!ignore) applyAuthPayload(payload);
       } catch {
-        if (!ignore) {
-          setStoredToken('');
-          setSession(null);
-          setUser(null);
-          setProfile(null);
-        }
+        if (!ignore) clearAuthState();
       } finally {
         if (!ignore) setIsLoading(false);
       }
@@ -104,8 +84,7 @@ export const AuthProvider = ({ children }) => {
       method: 'POST',
       body: { phone, password },
     });
-    setStoredToken(payload.token);
-    applyAuthPayload(payload, payload.token);
+    applyAuthPayload(payload);
     return payload;
   };
 
@@ -114,21 +93,17 @@ export const AuthProvider = ({ children }) => {
       method: 'POST',
       body: { firstName, lastName, email, phone, password },
     });
-    setStoredToken(payload.token);
-    applyAuthPayload(payload, payload.token);
+    applyAuthPayload(payload);
     return payload;
   };
 
   const signOut = async () => {
     try {
-      await authFetch('/api/auth/logout', { method: 'POST', token: getStoredToken() });
+      await authFetch('/api/auth/logout', { method: 'POST' });
     } catch {
       // Ignore logout API errors; local signout still succeeds.
     }
-    setStoredToken('');
-    setSession(null);
-    setUser(null);
-    setProfile(null);
+    clearAuthState();
   };
 
   const isAdmin = useMemo(() => profile?.is_admin === true || user?.isAdmin === true, [profile, user]);

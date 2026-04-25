@@ -6,27 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Smartphone, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/lib/AuthContext';
-
-function normalizeUaPhone(value) {
-  const cleaned = String(value || '').replace(/[^\d+]/g, '');
-  if (!cleaned) return '+38';
-
-  if (cleaned.startsWith('+')) {
-    const digits = cleaned.slice(1).replace(/\D/g, '');
-    if (!digits) return '+38';
-    if (digits.startsWith('380')) return `+${digits.slice(0, 12)}`;
-    if (digits.startsWith('38')) return `+${digits.slice(0, 12)}`;
-    if (digits.startsWith('0')) return `+38${digits.slice(0, 10)}`;
-    return `+${digits.slice(0, 12)}`;
-  }
-
-  const digits = cleaned.replace(/\D/g, '');
-  if (!digits) return '+38';
-  if (digits.startsWith('380')) return `+${digits.slice(0, 12)}`;
-  if (digits.startsWith('38')) return `+${digits.slice(0, 12)}`;
-  if (digits.startsWith('0')) return `+38${digits.slice(0, 10)}`;
-  return `+38${digits.slice(0, 10)}`;
-}
+import { normalizeUaPhone } from '@/lib/utils';
 
 export default function Register() {
   const navigate = useNavigate();
@@ -111,16 +91,16 @@ export default function Register() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="email" className="block text-sm font-medium text-zinc-700 mb-1">
-                Email
-              </label>
-              <Input id="email" type="email" required className="h-12" placeholder="ivan@example.com" value={formData.email} onChange={handleChange} />
-            </div>
-            <div>
               <label htmlFor="phone" className="block text-sm font-medium text-zinc-700 mb-1">
                 Телефон
               </label>
               <Input id="phone" type="tel" required className="h-12" placeholder="+38 (000) 000-00-00" value={formData.phone} onChange={handleChange} />
+            </div>
+            <div>
+              <label htmlFor="email" className="block text-sm font-medium text-zinc-700 mb-1">
+                Email
+              </label>
+              <Input id="email" type="email" required className="h-12" placeholder="ivan@example.com" value={formData.email} onChange={handleChange} />
             </div>
           </div>
 
