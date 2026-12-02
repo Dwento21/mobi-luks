@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ShieldCheck, Truck, Star, Check, ChevronLeft, ChevronRight, Loader2, Heart, Scale } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Separator } from '@/components/ui/separator';
 import { fetchProductByIdOrSlug, fetchProductsPage } from '@/lib/storeApi';
 import { addToCart } from '@/lib/cart';
+import { setPreferredPickupStore } from '@/lib/pickup';
 import { formatUAH } from '@/lib/currency';
 import { setFavoriteVariant } from '@/lib/favorites';
 import useFavorites from '@/hooks/useFavorites';
@@ -165,6 +166,7 @@ function renderDescriptionContent(description) {
 
 export default function Product() {
   const { slug } = useParams();
+  const navigate = useNavigate();
   const [product, setProduct] = useState(null);
   const [relatedProducts, setRelatedProducts] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -327,6 +329,19 @@ export default function Product() {
     stock: selectedVariantStock,
     stockQuantity: selectedVariantStock,
   }), [currentPrice, images, product, selectedColor, selectedStorage, selectedColorImageVariant?.image, selectedVariantName, selectedVariantSku, selectedVariantStock]);
+
+  // «Забрати тут»: кладе товар у кошик, запам'ятовує магазин і веде на оформлення із самовивозом
+  const pickUpHere = (store) => {
+    addToCart(selectedVariantProduct, {
+      color: selectedColor || null,
+      storage: selectedStorage || null,
+      variantSku: selectedVariantSku,
+      variantName: selectedVariantName,
+    });
+    setPreferredPickupStore(store.storeId);
+    toast.success(`${product.name}: забрати в магазині «${store.name}»`);
+    navigate('/checkout');
+  };
 
   const canNavigateImages = images.length > 1;
 
@@ -532,6 +547,32 @@ export default function Product() {
             <span className="text-4xl font-bold text-zinc-900">{formatUAH(currentPrice)}</span>
             {product.oldPrice ? <span className="text-xl text-zinc-400 line-through mb-1">{formatUAH(product.oldPrice)}</span> : null}
           </div>
+
+          {Array.isArray(product.storeStock) && product.storeStock.length > 0 ? (
+            <div className="mb-8 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+              <div className="mb-3 text-sm font-semibold text-zinc-900">Наявність у магазинах</div>
+              <ul className="space-y-2">
+                {product.storeStock.map((store) => (
+                  <li key={store.storeId} className="flex items-center justify-between gap-3 text-sm">
+                    <span className="text-zinc-800">
+                      {store.name}
+                      <span className="block text-xs text-zinc-500">{store.address}</span>
+                    </span>
+                    <span className="flex items-center gap-3">
+                      <span className="whitespace-nowrap font-medium text-green-600">{store.quantity} шт.</span>
+                      <button
+                        type="button"
+                        onClick={() => pickUpHere(store)}
+                        className="rounded-lg border border-orange-500 px-3 py-1.5 text-xs font-semibold text-orange-600 transition-colors hover:bg-orange-500 hover:text-white"
+                      >
+                        Забрати тут
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
 
           <Separator className="mb-8" />
 

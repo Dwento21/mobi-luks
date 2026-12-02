@@ -36,8 +36,9 @@ export async function recomputeAggregates(prisma, productIds = null) {
   await prisma.$executeRaw`
     UPDATE products p
     SET stock_quantity = COALESCE((SELECT SUM(si.stock_quantity) FROM store_inventories si WHERE si.product_id = p.id), 0)::int,
+        -- у каталозі лише товари з наявністю та ціною (без ціни на сайті було б «0 грн»)
         is_active = CASE WHEN ${HIDE_OUT_OF_STOCK_PRODUCTS}
-          THEN COALESCE((SELECT SUM(si.stock_quantity) FROM store_inventories si WHERE si.product_id = p.id), 0) > 0
+          THEN p.price > 0 AND COALESCE((SELECT SUM(si.stock_quantity) FROM store_inventories si WHERE si.product_id = p.id), 0) > 0
           ELSE p.is_active END,
         updated_at = now()
     WHERE p.bas_ref_key IS NOT NULL ${productFilter}`;

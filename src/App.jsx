@@ -11,6 +11,7 @@ import ScrollToTop from './components/ScrollToTop';
 import ProtectedRoute from './components/ProtectedRoute';
 import AdminRoute from './components/AdminRoute';
 import Layout from './components/Layout';
+import Home from './pages/Home';
 import Shop from './pages/Shop';
 import StoresProducts from './pages/StoresProducts';
 import Product from './pages/Product';
@@ -53,7 +54,7 @@ export default function App() {
           <Routes>
             {/* Public Storefront with Layout */}
             <Route path="/" element={<Layout />}>
-              <Route index element={<Shop isHomeCatalog />} />
+              <Route index element={<Home />} />
               <Route path="shop" element={<Shop />} />
               <Route path="shop/:category" element={<Shop />} />
               <Route path="shop/:category/:subcategory" element={<Shop />} />

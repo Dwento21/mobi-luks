@@ -290,9 +290,14 @@ export default function Shop({ isHomeCatalog = false }) {
   const [totalProducts, setTotalProducts] = useState(0);
   const [catalogRefreshKey, setCatalogRefreshKey] = useState(0);
 
-  const [sortBy, setSortBy] = useState('popular');
+  // початкові значення з адреси (посилання з головної: ?brand=Samsung, ?sort=price-asc)
+  const urlBrand = (searchParams.get('brand') || '').trim();
+  const urlSort = (searchParams.get('sort') || '').trim();
+  const initialSort = SORT_OPTIONS.some((option) => option.value === urlSort) ? urlSort : 'popular';
+  const initialFilters = urlBrand ? { brand: [urlBrand] } : {};
+  const [sortBy, setSortBy] = useState(initialSort);
   const [inStockOnly, setInStockOnly] = useState(false);
-  const [selectedFilters, setSelectedFilters] = useState({});
+  const [selectedFilters, setSelectedFilters] = useState(initialFilters);
   const [activeFilterGroup, setActiveFilterGroup] = useState('');
   const [collapsedFilters, setCollapsedFilters] = useState({});
   const [filterSearch, setFilterSearch] = useState({});
@@ -379,9 +384,9 @@ export default function Shop({ isHomeCatalog = false }) {
   }, [priceBounds.max, priceBounds.min]);
 
   useEffect(() => {
-    setSelectedFilters({});
+    setSelectedFilters(initialFilters);
     setInStockOnly(false);
-    setSortBy('popular');
+    setSortBy(initialSort);
     setPage(1);
     setAppendPage(false);
     setBaseProducts([]);

@@ -10,6 +10,7 @@ import {
   ONEC_ROOT_GROUP_TO_CATEGORY,
   PHYSICAL_STORES,
 } from '../config/stores.js';
+import { recomputeAggregates } from './aggregates.js';
 import { parseImportXml, parseOffersXml } from './parser.js';
 
 const CATALOG_CHUNK = 500;
@@ -171,6 +172,8 @@ export async function applyPrices(prisma, priceByRef, { dryRun = false } = {}) {
       FROM unnest(${part}::text[], ${prices}::numeric[]) AS t(ref, price)
       WHERE p.bas_ref_key = t.ref AND p.price IS DISTINCT FROM t.price`;
   }
+  // нова ціна може зробити товар видимим (або навпаки)
+  if (stats.updated) await recomputeAggregates(prisma, null);
   return stats;
 }
 

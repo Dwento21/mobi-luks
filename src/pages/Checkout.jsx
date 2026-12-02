@@ -13,7 +13,8 @@ import { clearCart, getCartItems } from '@/lib/cart';
 import { FREE_NOVA_POSHTA_THRESHOLD, calculateCartSubtotal, calculateDiscountAmount, getDeliveryCost } from '@/lib/commerce';
 import { formatUAH } from '@/lib/currency';
 import { clearAppliedPromo, getAppliedPromo, subscribeToPromoUpdates } from '@/lib/promo';
-import { createOrder, createPaymentSession, validatePromoCode } from '@/lib/storeApi';
+import { createOrder, createPaymentSession, fetchPickupAvailability, validatePromoCode } from '@/lib/storeApi';
+import { getPreferredPickupStore, setPreferredPickupStore } from '@/lib/pickup';
 import { normalizeUaPhone } from '@/lib/utils';
 
 const deliveryLabelMap = {
@@ -57,13 +58,6 @@ function clearCheckoutIdempotencyKey() {
   window.sessionStorage.removeItem(CHECKOUT_IDEMPOTENCY_STORAGE_KEY);
 }
 
-const pickupStores = [
-  { value: 'mobi-luks-1', name: 'Мобі Люкс 1', address: 'вул. Богуна, 1, Городенка, Івано-Франківська обл.' },
-  { value: 'mobi-luks-2', name: 'Мобі Люкс 2', address: 'вул. Шевченка, 42, Городенка, Івано-Франківська обл.' },
-  { value: 'oven-lux', name: 'Oven Lux', address: 'вул. Шевченка, 81, Городенка, Івано-Франківська обл.' },
-  { value: 'b1', name: 'B1', address: 'вул. Ринкова, 6а, Городенка, Івано-Франківська обл.' },
-];
-
 const courierAddressDirectory = {
   'Городенка': ['вул. Богуна', 'вул. Шевченка', 'вул. Ринкова', 'вул. Винниченка', 'вул. Січових Стрільців'],
   'Івано-Франківськ': ['вул. Незалежності', 'вул. Галицька', 'вул. Мазепи', 'вул. Дністровська', 'вул. Коновальця'],
@@ -78,7 +72,7 @@ export default function Checkout() {
   const isAuthenticated = Boolean(user);
   const paymentApiBase = import.meta.env.VITE_PAYMENT_API_URL || 'http://localhost:8787';
 
-  const [deliveryMethod, setDeliveryMethod] = useState('novaposhta');
+  const [deliveryMethod, setDeliveryMethod] = useState(() => (getPreferredPickupStore() ? 'pickup' : 'novaposhta'));
   const [paymentMethod, setPaymentMethod] = useState('card');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [cartItems, setCartItems] = useState(() => getCartItems());
@@ -106,7 +100,7 @@ export default function Checkout() {
     email: '',
     city: '',
     branch: '',
-    pickupStore: pickupStores[0].value,
+    pickupStore: '',
     street: '',
     house: '',
     apt: '',
@@ -118,6 +112,29 @@ export default function Checkout() {
   useEffect(() => {
     setCartItems(getCartItems());
   }, []);
+
+  // Самовивіз: реальні магазини та наявність усього кошика в кожному (ready = забрати сьогодні)
+  const [pickup, setPickup] = useState({ stores: [], canFulfill: false, loaded: false });
+  useEffect(() => {
+    let ignore = false;
+    fetchPickupAvailability(cartItems)
+      .then((result) => {
+        if (ignore) return;
+        setPickup({ ...result, loaded: true });
+        setFormData((prev) => {
+          if (result.stores.some((store) => store.id === prev.pickupStore)) return prev;
+          const preferred = result.stores.find((store) => store.id === getPreferredPickupStore());
+          const fallback = preferred || result.stores.find((store) => store.ready) || result.stores[0];
+          return { ...prev, pickupStore: fallback?.id || '' };
+        });
+      })
+      .catch(() => {
+        if (!ignore) setPickup({ stores: [], canFulfill: false, loaded: true });
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [cartItems]);
 
   useEffect(() => {
     let ignore = false;
@@ -237,7 +254,7 @@ export default function Checkout() {
     }));
   };
   const cashDescription = deliveryMethod === 'novaposhta' ? 'Комісія Нової Пошти 2% + 20 грн' : 'Без додаткової комісії';
-  const selectedPickupStore = pickupStores.find((store) => store.value === formData.pickupStore) || pickupStores[0];
+  const selectedPickupStore = pickup.stores.find((store) => store.id === formData.pickupStore) || null;
   const novaPoshtaPriceLabel = deliveryCost === 0 && deliveryMethod === 'novaposhta'
     ? '1-3 дні • безкоштовно'
     : `1-3 дні • ${formatUAH(getDeliveryCost('novaposhta', 0))}`;
@@ -429,6 +446,11 @@ export default function Checkout() {
       return 'Оберіть місто та відділення Нової Пошти';
     }
 
+    if (deliveryMethod === 'pickup') {
+      if (!selectedPickupStore) return 'Оберіть магазин для самовивозу';
+      if (!pickup.canFulfill) return 'Не всі товари з кошика зараз є в магазинах. Змініть кількість або оберіть доставку';
+    }
+
     if (deliveryMethod === 'courier' && (!formData.city.trim() || !formData.street.trim() || !formData.house.trim())) {
       return "Заповніть адресу для кур'єра";
     }
@@ -458,8 +480,8 @@ export default function Checkout() {
         deliveryMethod: deliveryLabelMap[deliveryMethod],
         deliveryMethodKey: deliveryMethod,
         shipping: {
-          city: deliveryMethod === 'pickup' ? selectedPickupStore.name : formData.city,
-          branch: deliveryMethod === 'pickup' ? selectedPickupStore.address : formData.branch,
+          city: deliveryMethod === 'pickup' ? selectedPickupStore?.name || '' : formData.city,
+          branch: deliveryMethod === 'pickup' ? selectedPickupStore?.address || '' : formData.branch,
           cityRef: deliveryMethod === 'novaposhta' ? selectedCityRef : null,
           warehouseRef: deliveryMethod === 'novaposhta' ? selectedWarehouseRef : null,
           street: deliveryMethod === 'courier' ? formData.street : '',
@@ -514,6 +536,7 @@ export default function Checkout() {
       });
 
       clearCart();
+        setPreferredPickupStore('');
       clearAppliedPromo();
       clearCheckoutIdempotencyKey();
 
@@ -753,14 +776,25 @@ export default function Checkout() {
                   <div className="flex gap-3 items-start">
                     <CheckCircle2 className="w-5 h-5 text-orange-500 mt-0.5" />
                     <div className="w-full">
-                      <p className="font-medium">{selectedPickupStore.name}</p>
-                      <p className="text-sm text-zinc-500">{selectedPickupStore.address}</p>
-                      <div className="mt-3">
-                        <Label htmlFor="pickupStore">Магазин для самовивозу *</Label>
-                        <select id="pickupStore" className="w-full h-12 rounded-md border border-zinc-200 px-3 mt-2" value={formData.pickupStore} onChange={handleInputChange}>
-                          {pickupStores.map((store) => <option key={store.value} value={store.value}>{store.name} — {store.address}</option>)}
-                        </select>
-                      </div>
+                      <Label htmlFor="pickupStore">Магазин для самовивозу *</Label>
+                      <select id="pickupStore" className="w-full h-12 rounded-md border border-zinc-200 px-3 mt-2" value={formData.pickupStore} onChange={handleInputChange} disabled={!pickup.stores.length}>
+                        {pickup.stores.map((store) => (
+                          <option key={store.id} value={store.id}>
+                            {store.name}, {store.address} — {store.ready ? 'забрати сьогодні' : pickup.canFulfill ? 'привеземо за 1–3 дні' : 'немає всіх товарів'}
+                          </option>
+                        ))}
+                      </select>
+                      {selectedPickupStore ? (
+                        <p className={`mt-3 text-sm ${selectedPickupStore.ready ? 'text-green-700' : pickup.canFulfill ? 'text-amber-700' : 'text-red-600'}`}>
+                          {selectedPickupStore.ready
+                            ? 'Усі товари є в цьому магазині: можна забрати сьогодні.'
+                            : pickup.canFulfill
+                              ? 'У цьому магазині є не все: товари привеземо з іншого магазину, це займе 1–3 дні.'
+                              : 'Не всі товари з кошика зараз є в наявності в магазинах.'}
+                        </p>
+                      ) : pickup.loaded ? (
+                        <p className="mt-3 text-sm text-zinc-500">Додайте товар у кошик, щоб побачити наявність у магазинах.</p>
+                      ) : null}
                     </div>
                   </div>
                 </div>

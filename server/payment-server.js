@@ -3184,6 +3184,139 @@ app.get('/api/stores', async (_req, res) => {
   }
 });
 
+// Усі товари, що є в наявності хоч в одному магазині (опційно лише в одному: ?storeId=).
+// Для кожного товару повертається наявність по магазинах.
+app.get('/api/store-products', async (req, res) => {
+  try {
+    const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+    const pageSize = Math.min(24, Math.max(1, Math.floor(Number(req.query.pageSize) || 12)));
+    const storeId = normalizeStoreId(req.query.storeId);
+    if (storeId && !knownStoreIds.has(storeId)) return res.status(404).json({ error: 'Store not found' });
+
+    const inStock = {
+      stock_quantity: { gt: 0 },
+      store: { is_active: true },
+      ...(storeId ? { store_id: storeId } : {}),
+    };
+    const where = { is_active: true, store_inventories: { some: inStock } };
+
+    const [total, rows] = await Promise.all([
+      prisma.product.count({ where }),
+      prisma.product.findMany({
+        where,
+        include: {
+          store_inventories: {
+            where: { stock_quantity: { gt: 0 }, store: { is_active: true } },
+            include: { store: { select: { id: true, name: true } } },
+            orderBy: { store: { name: 'asc' } },
+          },
+        },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+    ]);
+
+    const products = rows.map(({ store_inventories: inventories, ...product }) => ({
+      ...product,
+      store_stock: inventories.map((row) => ({ storeId: row.store.id, name: row.store.name, quantity: row.stock_quantity })),
+    }));
+
+    return res.json(jsonSafe({
+      products,
+      pagination: { total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
+    }));
+  } catch (error) {
+    console.error('[server] store products error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch store products' });
+  }
+});
+
+// Наявність кошика по магазинах для самовивозу: ?items=ID:К-сть,ID:К-сть
+// ready = у магазині є все (забрати сьогодні); інакше, якщо canFulfill, товар привезуть з іншого магазину (1-3 дні).
+app.get('/api/pickup-availability', async (req, res) => {
+  try {
+    const wanted = new Map();
+    for (const part of String(req.query.items || '').split(',')) {
+      const [rawId, rawQty] = part.split(':');
+      const productId = parseProductId(rawId);
+      const quantity = Math.max(1, Math.floor(Number(rawQty) || 1));
+      if (productId) wanted.set(String(productId), (wanted.get(String(productId)) || 0) + quantity);
+    }
+    if (!wanted.size) return res.status(400).json({ error: 'items is required' });
+
+    await ensurePhysicalStoresSeeded();
+    const [stores, inventories] = await Promise.all([
+      prisma.store.findMany({ where: { is_active: true }, orderBy: { name: 'asc' } }),
+      prisma.storeInventory.findMany({
+        where: { product_id: { in: [...wanted.keys()].map((id) => BigInt(id)) }, stock_quantity: { gt: 0 }, store: { is_active: true } },
+        select: { store_id: true, product_id: true, stock_quantity: true },
+      }),
+    ]);
+
+    const stock = new Map(); // `${storeId}|${productId}` -> кількість
+    const total = new Map(); // productId -> кількість у всіх магазинах
+    for (const row of inventories) {
+      stock.set(`${row.store_id}|${row.product_id}`, row.stock_quantity);
+      total.set(String(row.product_id), (total.get(String(row.product_id)) || 0) + row.stock_quantity);
+    }
+
+    const canFulfill = [...wanted].every(([productId, quantity]) => (total.get(productId) || 0) >= quantity);
+    return res.json({
+      canFulfill,
+      stores: stores.map((store) => ({
+        id: store.id,
+        name: store.name,
+        address: store.address,
+        ready: [...wanted].every(([productId, quantity]) => (stock.get(`${store.id}|${productId}`) || 0) >= quantity),
+      })),
+    });
+  } catch (error) {
+    console.error('[server] pickup availability error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to check pickup availability' });
+  }
+});
+
+// Зведення для головної сторінки: бренди з кількістю, магазини з кількістю товарів, мінімальна ціна.
+app.get('/api/home-summary', async (_req, res) => {
+  try {
+    await ensurePhysicalStoresSeeded();
+
+    const [brandRows, inventoryCounts, stores, priceStats] = await Promise.all([
+      prisma.product.groupBy({
+        by: ['brand'],
+        where: { is_active: true, brand: { not: null } },
+        _count: { _all: true },
+      }),
+      prisma.storeInventory.groupBy({
+        by: ['store_id'],
+        where: { stock_quantity: { gt: 0 }, product: { is_active: true } },
+        _count: { _all: true },
+      }),
+      prisma.store.findMany({ where: { is_active: true }, orderBy: { name: 'asc' } }),
+      prisma.product.aggregate({ where: { is_active: true, price: { gt: 0 } }, _min: { price: true }, _count: { _all: true } }),
+    ]);
+
+    const countByStore = new Map(inventoryCounts.map((row) => [row.store_id, row._count._all]));
+    return res.json(jsonSafe({
+      brands: brandRows
+        .map((row) => ({ name: row.brand, count: row._count._all }))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'uk')),
+      stores: stores.map((store) => ({
+        id: store.id,
+        name: store.name,
+        address: store.address,
+        productCount: countByStore.get(store.id) || 0,
+      })),
+      totalProducts: priceStats._count._all,
+      minPrice: priceStats._min.price,
+    }));
+  } catch (error) {
+    console.error('[server] home summary error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch home summary' });
+  }
+});
+
 app.get('/api/stores/:storeId/products', async (req, res) => {
   try {
     const storeId = normalizeStoreId(req.params.storeId);
@@ -3317,7 +3450,21 @@ app.get('/api/products/:idOrSlug', async (req, res) => {
     });
 
     if (!product) return res.status(404).json({ error: 'Product not found' });
-    return res.json(jsonSafe({ product }));
+
+    // наявність по магазинах (з 1С): лише магазини, де товар є
+    const inventories = await prisma.storeInventory.findMany({
+      where: { product_id: product.id, stock_quantity: { gt: 0 }, store: { is_active: true } },
+      include: { store: { select: { id: true, name: true, address: true } } },
+      orderBy: { store: { name: 'asc' } },
+    });
+    const storeStock = inventories.map((row) => ({
+      storeId: row.store.id,
+      name: row.store.name,
+      address: row.store.address,
+      quantity: row.stock_quantity,
+    }));
+
+    return res.json(jsonSafe({ product, storeStock }));
   } catch (error) {
     console.error('[server] product error:', error);
     return res.status(500).json({ error: error?.message || 'Failed to fetch product' });
