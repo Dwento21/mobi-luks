@@ -1,0 +1,34 @@
+{
+  "brand": "Xiaomi",
+  "models": [
+    {
+      "match": "Redmi 15c",
+      "source": "https://www.mi.com/global/product/redmi-15c/specs/ (офіційна специфікація Xiaomi). NFC указано лише для версій з NFC у назві",
+      "specs": {
+        "model": "Xiaomi Redmi 15C",
+        "screen": "6.9\"",
+        "display_type": "Dot Drop (LCD)",
+        "resolution": "1600x720 (HD+)",
+        "refresh_rate": "до 120 Гц",
+        "processor": "MediaTek Helio G81-Ultra (8 ядер, до 2.0 ГГц)",
+        "camera": "50 Мп",
+        "front_camera": "8 Мп",
+        "battery": "6000 мА·год",
+        "fast_charging": "Так",
+        "charging_power": "33 Вт",
+        "os": "Xiaomi HyperOS 2",
+        "sim": "Dual SIM + microSD",
+        "memory_card": "microSD до 1 ТБ",
+        "network": "2G, 3G, 4G LTE",
+        "fiveg": "Ні",
+        "bluetooth": "Bluetooth 5.4",
+        "usb": "USB Type-C, 3.5 мм аудіороз’єм",
+        "biometrics": "Бічний сканер відбитка пальця, розблокування за обличчям",
+        "protection": "IP64",
+        "dimensions": "171.56 x 79.47 x 7.99",
+        "weight": "205 г"
+      },
+      "description": "Xiaomi Redmi 15C — бюджетний смартфон із великим 6.9-дюймовим екраном, частотою оновлення до 120 Гц і дуже місткою батареєю на 6000 мА·год, якої вистачає надовго без підзарядки. Підтримка швидкої зарядки 33 Вт допомагає не простоювати біля розетки.\n\nОсновна камера на 50 Мп знімає чіткі кадри вдень, а фронтальна на 8 Мп підходить для селфі та відеозв’язку. Смартфон працює на процесорі MediaTek Helio G81-Ultra з оболонкою Xiaomi HyperOS 2 і підтримує мережі 4G.\n\nУ пристрої є дві SIM-картки та окремий слот для карти microSD обсягом до 1 ТБ, роз’єм USB Type-C і класичний аудіороз’єм 3.5 мм. Розблокувати його можна бічним сканером відбитка пальця або за обличчям, а захист за стандартом IP64 оберігає від пилу та бризок."
+    }
+  ]
+}

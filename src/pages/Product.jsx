@@ -14,28 +14,57 @@ import { setFavoriteVariant } from '@/lib/favorites';
 import useFavorites from '@/hooks/useFavorites';
 import useCompare from '@/hooks/useCompare';
 
+// Підписи характеристик і порядок їх показу (невідомі ключі йдуть в кінці)
+const SPEC_LABELS = {
+  model: 'Модель',
+  year: 'Рік випуску',
+  screen: 'Діагональ екрана',
+  display_type: 'Тип матриці',
+  resolution: 'Роздільна здатність',
+  refresh_rate: 'Частота оновлення',
+  processor: 'Процесор',
+  ram: 'Оперативна пам’ять',
+  storage: 'Вбудована пам’ять',
+  memory_card: 'Карта пам’яті',
+  camera: 'Основна камера',
+  front_camera: 'Фронтальна камера',
+  battery: 'Акумулятор',
+  fast_charging: 'Швидка зарядка',
+  charging_power: 'Потужність зарядки',
+  os: 'Операційна система',
+  sim: 'SIM-карти',
+  network: 'Стандарти зв’язку',
+  fiveg: '5G',
+  nfc: 'NFC',
+  wifi: 'Wi-Fi',
+  bluetooth: 'Bluetooth',
+  usb: 'Роз’єм',
+  biometrics: 'Біометрія',
+  protection: 'Захист корпусу',
+  glass: 'Захисне скло',
+  body_material: 'Матеріал корпусу',
+  dimensions: 'Розміри, мм',
+  weight: 'Вага',
+  warranty: 'Гарантія',
+  compatibility: 'Сумісність',
+  type: 'Тип',
+  power: 'Потужність',
+  connection: 'Підключення',
+};
+const SPEC_ORDER = Object.keys(SPEC_LABELS);
+
 function formatSpecKey(key) {
-  const map = {
-    model: 'Модель',
-    ram: 'ОЗП',
-    processor: 'Процесор',
-    screen: 'Діагональ',
-    display_type: 'Тип матриці',
-    resolution: 'Роздільна здатність',
-    refresh_rate: 'Частота оновлення',
-    camera: 'Камера',
-    battery: 'Батарея',
-    fast_charging: 'Швидка зарядка',
-    nfc: 'NFC',
-    fiveg: '5G',
-    os: 'Операційна система',
-    year: 'Рік випуску',
-    compatibility: 'Сумісність',
-    type: 'Тип',
-    power: 'Потужність',
-    connection: 'Підключення',
+  return SPEC_LABELS[key] || key;
+}
+
+function orderedSpecEntries(specs) {
+  const rank = (key) => {
+    const index = SPEC_ORDER.indexOf(key);
+    return index === -1 ? SPEC_ORDER.length : index;
   };
-  return map[key] || key;
+  return Object.entries(specs || {})
+    .filter(([key, value]) => key !== 'variants' && value != null && String(value).trim() !== '')
+    .sort(([a], [b]) => rank(a) - rank(b));
 }
 
 function normalizeColorToken(value) {
@@ -708,8 +737,7 @@ export default function Product() {
           <TabsContent value="specs">
             {product.specs ? (
               <div className="border rounded-xl overflow-hidden">
-                {Object.entries(product.specs)
-                  .filter(([key]) => key !== 'variants')
+                {orderedSpecEntries(product.specs)
                   .map(([key, value], idx) => (
                     <div key={key} className={`flex flex-col sm:flex-row sm:items-center p-4 ${idx % 2 === 0 ? 'bg-zinc-50' : 'bg-white'}`}>
                       <span className="w-48 font-medium text-zinc-900">{formatSpecKey(key)}</span>
