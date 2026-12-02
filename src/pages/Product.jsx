@@ -4,9 +4,7 @@ import { ShieldCheck, Truck, Star, Check, ChevronLeft, ChevronRight, Loader2, He
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Separator } from '@/components/ui/separator';
-import { fetchProductByIdOrSlug, fetchProductsPage } from '@/lib/storeApi';
+import { fetchProductByIdOrSlug, fetchProductReviews, fetchProductsPage, submitProductReview } from '@/lib/storeApi';
 import { addToCart } from '@/lib/cart';
 import { setPreferredPickupStore } from '@/lib/pickup';
 import { formatUAH } from '@/lib/currency';
@@ -91,13 +89,43 @@ function isSameVariantOption(a, b) {
   return normalizeVariantOption(a) === normalizeVariantOption(b);
 }
 
+// Прості назви кольорів з 1С перекладаємо; фірмові ("awesome navy", "Light Green") лишаємо як є
+const COLOR_LABELS = {
+  black: 'Чорний',
+  white: 'Білий',
+  wight: 'Білий',
+  blue: 'Синій',
+  gray: 'Сірий',
+  grey: 'Сірий',
+  green: 'Зелений',
+  red: 'Червоний',
+  pink: 'Рожевий',
+  purple: 'Фіолетовий',
+  violet: 'Фіолетовий',
+  gold: 'Золотий',
+  silver: 'Сріблястий',
+  yellow: 'Жовтий',
+  orange: 'Помаранчевий',
+  mint: 'М’ятний',
+  'mint green': 'М’ятний',
+  graphite: 'Графітовий',
+  teal: 'Бірюзовий',
+  titanium: 'Титановий',
+  peach: 'Персиковий',
+  lilac: 'Бузковий',
+  lavender: 'Лавандовий',
+  lime: 'Лаймовий',
+  khaki: 'Хакі',
+  'black-red': 'Чорно-червоний',
+  'black-orange': 'Чорно-помаранчевий',
+  'black-green': 'Чорно-зелений',
+  'black-khaki': 'Чорно-хакі',
+};
+
 function getColorLabel(rawColor) {
-  const token = normalizeColorToken(rawColor);
-  if (token.includes('blue')) return 'Синій';
-  if (token.includes('peach')) return 'Персиковий';
-  if (token.includes('black')) return 'Чорний';
-  if (token.includes('white') || token.includes('wight')) return 'Білий';
-  return String(rawColor || '').trim();
+  const raw = String(rawColor || '').trim();
+  const token = normalizeColorToken(raw).replace(/\s*-\s*/g, '-');
+  return COLOR_LABELS[token] || raw;
 }
 
 function getColorSearchTokens(rawColor) {
@@ -198,6 +226,10 @@ export default function Product() {
   const navigate = useNavigate();
   const [product, setProduct] = useState(null);
   const [relatedProducts, setRelatedProducts] = useState([]);
+  const [accessories, setAccessories] = useState([]);
+  const [reviewData, setReviewData] = useState({ reviews: [], count: 0, average: 0 });
+  const [reviewForm, setReviewForm] = useState({ name: '', rating: 5, text: '' });
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -250,13 +282,28 @@ export default function Product() {
 
     let ignore = false;
     const loadRelatedProducts = async () => {
+      // схожі: та сама категорія й близька ціна (±35%); кольорові варіанти вже зведені в одну картку на сервері
+      const price = Number(product.price) || 0;
+      const priceRange = price > 0 ? { priceFrom: Math.floor(price * 0.65), priceTo: Math.ceil(price * 1.35) } : {};
       try {
-        const relatedPayload = await fetchProductsPage({ category: product.category }, { page: 1, pageSize: 5, sort: 'popular' });
+        const [similarPayload, accessoriesPayload] = await Promise.all([
+          fetchProductsPage({ category: product.category, inStock: true, ...priceRange }, { page: 1, pageSize: 12, sort: 'popular' }),
+          fetchProductsPage({ category: 'Аксесуари', inStock: true }, { page: 1, pageSize: 8, sort: 'popular' }).catch(() => ({ products: [] })),
+        ]);
         if (ignore) return;
 
-        setRelatedProducts(relatedPayload.products.filter((item) => item.id !== product.id).slice(0, 4));
+        const ownGroup = new Set((product.colorVariants || []).map((item) => String(item.id)));
+        setRelatedProducts(
+          similarPayload.products
+            .filter((item) => String(item.id) !== String(product.id) && !ownGroup.has(String(item.id)))
+            .slice(0, 4),
+        );
+        setAccessories(accessoriesPayload.products.filter((item) => String(item.id) !== String(product.id)).slice(0, 4));
       } catch {
-        if (!ignore) setRelatedProducts([]);
+        if (!ignore) {
+          setRelatedProducts([]);
+          setAccessories([]);
+        }
       }
     };
 
@@ -268,7 +315,44 @@ export default function Product() {
       ignore = true;
       cancelIdleCallback(idleId);
     };
-  }, [product?.category, product?.id]);
+  }, [product?.category, product?.id, product?.price, product?.colorVariants]);
+
+  useEffect(() => {
+    if (!product?.id) return undefined;
+
+    let ignore = false;
+    fetchProductReviews(product.id)
+      .then((data) => {
+        if (!ignore) setReviewData(data);
+      })
+      .catch(() => {
+        if (!ignore) setReviewData({ reviews: [], count: 0, average: 0 });
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [product?.id]);
+
+  const submitReview = async (event) => {
+    event.preventDefault();
+    if (isSubmittingReview) return;
+
+    setIsSubmittingReview(true);
+    try {
+      const result = await submitProductReview(product.id, reviewForm);
+      toast.success(result?.message || 'Дякуємо за відгук!');
+      setReviewForm({ name: '', rating: 5, text: '' });
+    } catch (err) {
+      toast.error(err?.message || 'Не вдалося надіслати відгук');
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
+
+  const scrollToSection = (id) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const baseImages = useMemo(() => {
     if (!product) return [];
@@ -384,7 +468,12 @@ export default function Product() {
     setActiveImage((prev) => (prev + 1) % images.length);
   };
 
-  const chooseColor = (nextColor) => {
+  const chooseColor = (nextColor, slug) => {
+    // кольори — окремі товари 1С: перемикаємося на сторінку обраного кольору
+    if (slug) {
+      navigate(`/product/${slug}`);
+      return;
+    }
     setSelectedColor(nextColor);
 
     if (!variants.length || !selectedStorage) return;
@@ -415,6 +504,17 @@ export default function Product() {
   };
 
   const colorOptions = useMemo(() => {
+    const group = Array.isArray(product?.colorVariants) ? product.colorVariants : [];
+    if (group.length > 1) {
+      return group.map((item) => ({
+        raw: item.color || item.slug,
+        label: getColorLabel(item.color) || '—',
+        available: item.stock > 0,
+        slug: item.slug,
+        isCurrent: String(item.id) === String(product.id),
+      }));
+    }
+
     if (availableColors.length) {
       return availableColors.map((raw) => {
         const colorVariants = variants.filter((variant) => isSameVariantOption(variant?.color, raw));
@@ -430,7 +530,7 @@ export default function Product() {
       });
     }
     return [];
-  }, [availableColors, inStock, productStock, selectedStorage, variants]);
+  }, [availableColors, inStock, product, productStock, selectedStorage, variants]);
 
   const storageOptions = useMemo(() => {
     return availableStorage.map((storage) => {
@@ -490,9 +590,15 @@ export default function Product() {
     );
   }
 
+  const ratingValue = reviewData.count ? reviewData.average : Number(product.rating || 0);
+  const ratingCount = reviewData.count || product.reviews || 0;
+  const optionButtonClass = (selected, available) => `px-3.5 py-1.5 rounded-lg border text-sm font-medium transition-all ${
+    selected ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
+  } ${available ? '' : 'line-through opacity-55 decoration-2 decoration-red-500'}`;
+
   return (
-    <div className="container mx-auto px-4 py-8">
-      <div className="flex items-center gap-2 text-sm text-zinc-500 mb-8">
+    <div className="container mx-auto px-4 py-6">
+      <div className="flex items-center gap-2 text-sm text-zinc-500 mb-4">
         <Link to="/" className="hover:text-zinc-900">Головна</Link>
         <ChevronRight className="w-4 h-4" />
         <Link to="/shop" className="hover:text-zinc-900">Каталог</Link>
@@ -500,8 +606,28 @@ export default function Product() {
         <span className="text-zinc-900 font-medium truncate">{product.name}</span>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 mb-16">
-        <div className="flex flex-col gap-4">
+      <h1 className="text-2xl md:text-3xl font-bold text-zinc-900 mb-4">{product.name}</h1>
+
+      {/* навігація по розділах сторінки, як у Розетці */}
+      <nav className="flex gap-6 border-b border-zinc-200 mb-6 overflow-x-auto" aria-label="Розділи товару">
+        {[
+          ['about', 'Про товар'],
+          ['specs', 'Характеристики'],
+          ['reviews', `Відгуки${ratingCount ? ` ${ratingCount}` : ''}`],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => scrollToSection(id)}
+            className="whitespace-nowrap border-b-2 border-transparent pb-3 text-[15px] font-medium text-zinc-600 transition-colors hover:border-orange-500 hover:text-zinc-900"
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-10 mb-12">
+        <div className="flex flex-col gap-3 lg:max-w-[85%]">
           <div className="aspect-square overflow-hidden bg-zinc-50 rounded-2xl border border-zinc-200 flex items-center justify-center relative">
             {product.oldPrice ? <Badge className="absolute top-4 left-4 bg-red-500 text-white border-none">Знижка</Badge> : null}
             {canNavigateImages ? (
@@ -509,7 +635,7 @@ export default function Product() {
                 <button
                   type="button"
                   onClick={showPrevImage}
-                  className="absolute left-4 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/80 bg-white/95 text-zinc-700 shadow-md transition hover:bg-white hover:text-orange-600"
+                  className="absolute left-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/80 bg-white/95 text-zinc-700 shadow-md transition hover:bg-white hover:text-orange-600"
                   aria-label="Попереднє фото"
                 >
                   <ChevronLeft className="h-5 w-5" />
@@ -517,7 +643,7 @@ export default function Product() {
                 <button
                   type="button"
                   onClick={showNextImage}
-                  className="absolute right-4 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/80 bg-white/95 text-zinc-700 shadow-md transition hover:bg-white hover:text-orange-600"
+                  className="absolute right-3 top-1/2 z-10 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/80 bg-white/95 text-zinc-700 shadow-md transition hover:bg-white hover:text-orange-600"
                   aria-label="Наступне фото"
                 >
                   <ChevronRight className="h-5 w-5" />
@@ -538,47 +664,147 @@ export default function Product() {
               }}
             />
             {canNavigateImages ? (
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-white/90 px-3 py-1 text-xs font-medium text-zinc-700 shadow-sm">
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-white/90 px-3 py-1 text-xs font-medium text-zinc-700 shadow-sm">
                 {activeImage + 1} / {images.length}
               </div>
             ) : null}
           </div>
-          <div className="grid grid-cols-4 gap-4">
-            {images.map((img, idx) => (
-              <button
-                key={`${img}-${idx}`}
-                onClick={() => setActiveImage(idx)}
-                className={`aspect-square bg-zinc-50 rounded-xl border-2 p-2 flex items-center justify-center transition-all ${
-                  activeImage === idx ? 'border-blue-600' : 'border-transparent hover:border-zinc-300'
-                }`}
-              >
-                <img src={img} alt="" className="product-image-contain-sm mix-blend-multiply" />
-              </button>
-            ))}
-          </div>
+          {canNavigateImages ? (
+            <div className="grid grid-cols-5 gap-3">
+              {images.map((img, idx) => (
+                <button
+                  key={`${img}-${idx}`}
+                  onClick={() => setActiveImage(idx)}
+                  className={`aspect-square bg-zinc-50 rounded-xl border-2 p-1.5 flex items-center justify-center transition-all ${
+                    activeImage === idx ? 'border-orange-500' : 'border-transparent hover:border-zinc-300'
+                  }`}
+                >
+                  <img src={img} alt="" className="product-image-contain-sm mix-blend-multiply" />
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
 
-        <div className="flex flex-col">
-          <h1 className="text-3xl md:text-4xl font-bold text-zinc-900 mb-4">{product.name}</h1>
-          <div className="flex items-center gap-4 mb-6">
-            <div className="flex items-center gap-1">
-              <Star className="w-5 h-5 fill-yellow-400 text-yellow-400" />
-              <span className="font-bold text-zinc-900">{Number(product.rating || 0).toFixed(1)}</span>
-              <span className="text-zinc-500">({product.reviews || 0} відгуків)</span>
-            </div>
-            <div className="w-1 h-1 bg-zinc-300 rounded-full" />
+        <div className="flex flex-col gap-5 lg:max-w-[460px]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+            <button type="button" onClick={() => scrollToSection('reviews')} className="flex items-center gap-1 hover:text-orange-600">
+              <Star className="w-4 h-4 fill-yellow-400 text-yellow-400" />
+              <span className="font-bold text-zinc-900">{Number(ratingValue || 0).toFixed(1)}</span>
+              <span className="text-zinc-500">({ratingCount} відгуків)</span>
+            </button>
             <div className={`flex items-center gap-1 font-medium ${canOrderSelectedVariant ? 'text-green-600' : 'text-red-500'}`}>
               <Check className="w-4 h-4" /> {canOrderSelectedVariant ? 'В наявності' : 'Немає в наявності'}
             </div>
           </div>
 
-          <div className="flex items-end gap-3 mb-8">
-            <span className="text-4xl font-bold text-zinc-900">{formatUAH(currentPrice)}</span>
-            {product.oldPrice ? <span className="text-xl text-zinc-400 line-through mb-1">{formatUAH(product.oldPrice)}</span> : null}
+          {colorOptions.length ? (
+            <div>
+              <h3 className="text-sm font-medium text-zinc-900 mb-2">Колір: <span className="text-zinc-500">{selectedColorLabel || '—'}</span></h3>
+              <div className="flex flex-wrap gap-2">
+                {colorOptions.map((color) => (
+                  <button
+                    key={color.slug || color.raw}
+                    onClick={() => chooseColor(color.raw, color.slug)}
+                    className={optionButtonClass(color.slug ? color.isCurrent : selectedColor === color.raw, color.available)}
+                    title={color.available ? '' : 'Цього кольору зараз немає в наявності'}
+                  >
+                    {color.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {availableStorage.length ? (
+            <div>
+              <h3 className="text-sm font-medium text-zinc-900 mb-2">Памʼять: <span className="text-zinc-500">{selectedStorage || '—'}</span></h3>
+              <div className="flex flex-wrap gap-2">
+                {storageOptions.map((storage) => (
+                  <button
+                    key={storage.value}
+                    onClick={() => chooseStorage(storage.value)}
+                    className={optionButtonClass(selectedStorage === storage.value, storage.available)}
+                    title={storage.available ? '' : 'Цієї памʼяті зараз немає в наявності'}
+                  >
+                    {storage.value}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {/* компактний блок покупки */}
+          <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
+            <div className="flex items-end gap-3 mb-3">
+              <span className="text-3xl font-bold text-zinc-900">{formatUAH(currentPrice)}</span>
+              {product.oldPrice ? <span className="text-lg text-zinc-400 line-through mb-0.5">{formatUAH(product.oldPrice)}</span> : null}
+            </div>
+            <div className="flex gap-2 mb-3">
+              <Button
+                size="lg"
+                disabled={!canOrderSelectedVariant}
+                onClick={() => {
+                  addToCart(selectedVariantProduct, {
+                    color: selectedColor || null,
+                    storage: selectedStorage || null,
+                    variantSku: selectedVariantSku,
+                    variantName: selectedVariantName,
+                  });
+                  toast.success(`${product.name} додано до кошика`);
+                }}
+                className="flex-1 bg-orange-500 hover:bg-orange-600 text-white h-12 text-base font-semibold rounded-xl disabled:opacity-60"
+              >
+                {canOrderSelectedVariant ? 'Купити' : 'Немає в наявності'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className={`h-12 px-3.5 rounded-xl border-zinc-200 ${isInCompare(product.id, selectedVariantSku || '') ? 'text-blue-600 border-blue-300 bg-blue-50' : ''}`}
+                aria-label="Порівняти"
+                onClick={() => {
+                  const result = toggleCompare(selectedVariantProduct);
+
+                  if (result.reason === 'added') toast.success('Товар додано до порівняння');
+                  else if (result.reason === 'removed') toast.success('Товар прибрано з порівняння');
+                  else if (result.reason === 'limit') toast.error('У порівнянні може бути до 5 товарів');
+                }}
+              >
+                <Scale className="w-5 h-5" />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className={`h-12 px-3.5 rounded-xl border-zinc-200 ${isFavorite(product.id) ? 'text-red-500 border-red-300 bg-red-50' : ''}`}
+                aria-label="В обране"
+                onClick={async () => {
+                  try {
+                    setFavoriteVariant(product.id, selectedVariant || {
+                      sku: selectedVariantSku,
+                      name: selectedVariantName,
+                      color: selectedColor,
+                      storage: selectedStorage,
+                      price: currentPrice,
+                      image: selectedVariantProduct.image,
+                    });
+                    const nowFavorite = await toggleFavorite(product.id);
+                    toast.success(nowFavorite ? 'Товар додано в обране' : 'Товар прибрано з обраного');
+                  } catch (err) {
+                    toast.error(err?.message || 'Не вдалося оновити обране');
+                  }
+                }}
+              >
+                <Heart className={`w-5 h-5 ${isFavorite(product.id) ? 'fill-red-500' : ''}`} />
+              </Button>
+            </div>
+            <div className="flex items-center justify-between gap-3 text-xs text-zinc-600">
+              <span className="flex items-center gap-1.5"><Truck className="w-4 h-4" /> Швидка доставка</span>
+              <span className="flex items-center gap-1.5"><ShieldCheck className="w-4 h-4" /> Гарантія 1 рік</span>
+            </div>
           </div>
 
           {Array.isArray(product.storeStock) && product.storeStock.length > 0 ? (
-            <div className="mb-8 rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+            <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-4">
               <div className="mb-3 text-sm font-semibold text-zinc-900">Наявність у магазинах</div>
               <ul className="space-y-2">
                 {product.storeStock.map((store) => (
@@ -603,119 +829,13 @@ export default function Product() {
             </div>
           ) : null}
 
-          <Separator className="mb-8" />
-
-          <div className="space-y-6 mb-8">
-            {availableColors.length ? (
-              <div>
-                <h3 className="font-medium text-zinc-900 mb-3">Колір: <span className="text-zinc-500">{selectedColorLabel || '—'}</span></h3>
-                <div className="flex flex-wrap gap-3">
-                  {colorOptions.map((color) => (
-                    <button
-                      key={color.raw}
-                      onClick={() => chooseColor(color.raw)}
-                      className={`px-4 py-2 rounded-lg border text-sm font-medium transition-all ${
-                        selectedColor === color.raw ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
-                      } ${color.available ? '' : 'line-through opacity-55 decoration-2 decoration-red-500'}`}
-                      title={color.available ? '' : 'Цього кольору зараз немає в наявності'}
-                    >
-                      {color.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            {availableStorage.length ? (
-              <div>
-                <h3 className="font-medium text-zinc-900 mb-3">Памʼять: <span className="text-zinc-500">{selectedStorage || '—'}</span></h3>
-                <div className="flex flex-wrap gap-3">
-                  {storageOptions.map((storage) => (
-                    <button
-                      key={storage.value}
-                      onClick={() => chooseStorage(storage.value)}
-                      className={`px-4 py-2 rounded-lg border text-sm font-medium transition-all ${
-                        selectedStorage === storage.value ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
-                      } ${storage.available ? '' : 'line-through opacity-55 decoration-2 decoration-red-500'}`}
-                      title={storage.available ? '' : 'Цієї памʼяті зараз немає в наявності'}
-                    >
-                      {storage.value}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="bg-zinc-50 p-6 rounded-2xl border border-zinc-100 mb-8">
-            <div className="flex gap-3 mb-4">
-              <Button
-                size="lg"
-                disabled={!canOrderSelectedVariant}
-                onClick={() => {
-                  addToCart(selectedVariantProduct, {
-                    color: selectedColor || null,
-                    storage: selectedStorage || null,
-                    variantSku: selectedVariantSku,
-                    variantName: selectedVariantName,
-                  });
-                  toast.success(`${product.name} додано до кошика`);
-                }}
-                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white h-14 text-lg rounded-xl shadow-lg shadow-blue-600/20 disabled:opacity-60"
-              >
-                {canOrderSelectedVariant ? 'В кошик' : 'Немає в наявності'}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className={`h-14 px-4 rounded-xl border-zinc-200 ${isInCompare(product.id, selectedVariantSku || '') ? 'text-blue-600 border-blue-300 bg-blue-50' : ''}`}
-                onClick={() => {
-                  const result = toggleCompare(selectedVariantProduct);
-
-                  if (result.reason === 'added') toast.success('Товар додано до порівняння');
-                  else if (result.reason === 'removed') toast.success('Товар прибрано з порівняння');
-                  else if (result.reason === 'limit') toast.error('У порівнянні може бути до 5 товарів');
-                }}
-              >
-                <Scale className="w-5 h-5" />
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className={`h-14 px-4 rounded-xl border-zinc-200 ${isFavorite(product.id) ? 'text-red-500 border-red-300 bg-red-50' : ''}`}
-                onClick={async () => {
-                  try {
-                    setFavoriteVariant(product.id, selectedVariant || {
-                      sku: selectedVariantSku,
-                      name: selectedVariantName,
-                      color: selectedColor,
-                      storage: selectedStorage,
-                      price: currentPrice,
-                      image: selectedVariantProduct.image,
-                    });
-                    const nowFavorite = await toggleFavorite(product.id);
-                    toast.success(nowFavorite ? 'Товар додано в обране' : 'Товар прибрано з обраного');
-                  } catch (err) {
-                    toast.error(err?.message || 'Не вдалося оновити обране');
-                  }
-                }}
-              >
-                <Heart className={`w-5 h-5 ${isFavorite(product.id) ? 'fill-red-500' : ''}`} />
-              </Button>
-            </div>
-            <div className="flex items-center justify-center gap-6 text-sm text-zinc-600">
-              <span className="flex items-center gap-1.5"><Truck className="w-4 h-4" /> Швидка доставка</span>
-              <span className="flex items-center gap-1.5"><ShieldCheck className="w-4 h-4" /> Гарантія 1 рік</span>
-            </div>
-          </div>
-
           {product.features?.length ? (
             <div>
-              <h3 className="font-semibold text-zinc-900 mb-4 text-lg">Ключові особливості</h3>
+              <h3 className="font-semibold text-zinc-900 mb-3">Ключові особливості</h3>
               <ul className="space-y-2">
                 {product.features.map((feature, idx) => (
-                  <li key={`${feature}-${idx}`} className="flex items-start gap-2 text-zinc-700">
-                    <Check className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                  <li key={`${feature}-${idx}`} className="flex items-start gap-2 text-sm text-zinc-700">
+                    <Check className="w-4 h-4 text-orange-500 shrink-0 mt-0.5" />
                     <span>{feature}</span>
                   </li>
                 ))}
@@ -725,49 +845,137 @@ export default function Product() {
         </div>
       </div>
 
-      <div className="max-w-4xl">
-        <Tabs defaultValue="description" className="w-full">
-          <TabsList className="w-full justify-start border-b rounded-none h-auto p-0 bg-transparent mb-8">
-            <TabsTrigger value="description" className="rounded-none border-b-2 border-transparent data-[state=active]:border-blue-600 data-[state=active]:bg-transparent data-[state=active]:shadow-none py-4 px-6 text-base">Опис</TabsTrigger>
-            <TabsTrigger value="specs" className="rounded-none border-b-2 border-transparent data-[state=active]:border-blue-600 data-[state=active]:bg-transparent data-[state=active]:shadow-none py-4 px-6 text-base">Характеристики</TabsTrigger>
-          </TabsList>
-          <TabsContent value="description" className="text-zinc-700 leading-relaxed text-lg">
-            {renderDescriptionContent(product.description)}
-          </TabsContent>
-          <TabsContent value="specs">
-            {product.specs ? (
-              <div className="border rounded-xl overflow-hidden">
-                {orderedSpecEntries(product.specs)
-                  .map(([key, value], idx) => (
-                    <div key={key} className={`flex flex-col sm:flex-row sm:items-center p-4 ${idx % 2 === 0 ? 'bg-zinc-50' : 'bg-white'}`}>
-                      <span className="w-48 font-medium text-zinc-900">{formatSpecKey(key)}</span>
-                      <span className="text-zinc-600">{String(value)}</span>
-                    </div>
-                  ))}
-              </div>
-            ) : (
-              <p className="text-zinc-500">Характеристики поки не заповнені.</p>
-            )}
-          </TabsContent>
-        </Tabs>
-      </div>
+      {accessories.length ? (
+        <ProductShelf title="Купуйте разом з цим товаром" items={accessories} />
+      ) : null}
 
       {relatedProducts.length ? (
-        <div className="mt-24 mb-16">
-          <h2 className="text-2xl font-bold text-zinc-900 mb-8">Вам також може сподобатись</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {relatedProducts.map((item) => (
-              <Link key={item.id} to={`/product/${item.id}`} className="group cursor-pointer">
-                <div className="aspect-square bg-zinc-50 rounded-2xl border border-zinc-200 p-6 mb-4 flex items-center justify-center relative overflow-hidden">
-                  <img src={item.image} alt={item.name} className="product-image-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500" />
-                </div>
-                <h3 className="font-semibold text-zinc-900 mb-1 group-hover:text-blue-600 transition-colors line-clamp-1">{item.name}</h3>
-                <div className="font-bold text-zinc-900">{formatUAH(item.price)}</div>
-              </Link>
-            ))}
-          </div>
-        </div>
+        <ProductShelf title="Схожі товари" items={relatedProducts} />
       ) : null}
+
+      <div className="max-w-4xl">
+        <section id="about" className="scroll-mt-24 mb-12">
+          <h2 className="text-2xl font-bold text-zinc-900 mb-5">Про товар</h2>
+          <div className="text-zinc-700 leading-relaxed">{renderDescriptionContent(product.description)}</div>
+        </section>
+
+        <section id="specs" className="scroll-mt-24 mb-12">
+          <h2 className="text-2xl font-bold text-zinc-900 mb-5">Характеристики</h2>
+          {orderedSpecEntries(product.specs).length ? (
+            <div className="border rounded-xl overflow-hidden">
+              {orderedSpecEntries(product.specs).map(([key, value], idx) => (
+                <div key={key} className={`flex flex-col sm:flex-row sm:items-center px-4 py-3 ${idx % 2 === 0 ? 'bg-zinc-50' : 'bg-white'}`}>
+                  <span className="w-56 shrink-0 font-medium text-zinc-900">{formatSpecKey(key)}</span>
+                  <span className="text-zinc-600">{String(value)}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-zinc-500">Характеристики поки не заповнені.</p>
+          )}
+        </section>
+
+        <section id="reviews" className="scroll-mt-24 mb-16">
+          <h2 className="text-2xl font-bold text-zinc-900 mb-5">Відгуки покупців{reviewData.count ? ` (${reviewData.count})` : ''}</h2>
+
+          <div className="grid gap-8 md:grid-cols-[220px_minmax(0,1fr)]">
+            <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-5 h-fit text-center">
+              <div className="text-4xl font-bold text-zinc-900">{reviewData.count ? reviewData.average.toFixed(1) : '—'}</div>
+              <div className="mt-2 flex justify-center gap-0.5">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <Star key={n} className={`w-5 h-5 ${n <= Math.round(reviewData.average) ? 'fill-yellow-400 text-yellow-400' : 'text-zinc-300'}`} />
+                ))}
+              </div>
+              <div className="mt-2 text-sm text-zinc-500">{reviewData.count ? `${reviewData.count} відгуків` : 'Відгуків ще немає'}</div>
+            </div>
+
+            <div>
+              {reviewData.reviews.length ? (
+                <ul className="space-y-4 mb-8">
+                  {reviewData.reviews.map((review) => (
+                    <li key={review.id} className="rounded-xl border border-zinc-200 p-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="font-semibold text-zinc-900">{review.name}</span>
+                        <span className="text-xs text-zinc-400">{new Date(review.createdAt).toLocaleDateString('uk-UA')}</span>
+                      </div>
+                      <div className="mt-1 flex gap-0.5">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <Star key={n} className={`w-4 h-4 ${n <= review.rating ? 'fill-yellow-400 text-yellow-400' : 'text-zinc-300'}`} />
+                        ))}
+                      </div>
+                      <p className="mt-2 whitespace-pre-line text-zinc-700">{review.text}</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mb-8 text-zinc-500">Поки немає відгуків про цей товар. Станьте першим!</p>
+              )}
+
+              <form onSubmit={submitReview} className="rounded-2xl border border-zinc-200 p-5 space-y-4">
+                <h3 className="font-semibold text-zinc-900">Залишити відгук</h3>
+                <div className="flex items-center gap-1" role="radiogroup" aria-label="Оцінка">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      role="radio"
+                      aria-checked={reviewForm.rating === n}
+                      aria-label={`${n} з 5`}
+                      onClick={() => setReviewForm((prev) => ({ ...prev, rating: n }))}
+                    >
+                      <Star className={`w-7 h-7 ${n <= reviewForm.rating ? 'fill-yellow-400 text-yellow-400' : 'text-zinc-300'}`} />
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={80}
+                  value={reviewForm.name}
+                  onChange={(event) => setReviewForm((prev) => ({ ...prev, name: event.target.value }))}
+                  placeholder="Ваше імʼя"
+                  className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-orange-500"
+                />
+                <textarea
+                  required
+                  minLength={5}
+                  maxLength={2000}
+                  rows={4}
+                  value={reviewForm.text}
+                  onChange={(event) => setReviewForm((prev) => ({ ...prev, text: event.target.value }))}
+                  placeholder="Ваші враження від товару"
+                  className="w-full rounded-lg border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-orange-500"
+                />
+                <Button type="submit" disabled={isSubmittingReview} className="bg-orange-500 hover:bg-orange-600 text-white rounded-xl">
+                  {isSubmittingReview ? 'Надсилаємо…' : 'Надіслати відгук'}
+                </Button>
+                <p className="text-xs text-zinc-400">Відгук зʼявиться на сайті після перевірки.</p>
+              </form>
+            </div>
+          </div>
+        </section>
+      </div>
     </div>
+  );
+}
+
+/** Горизонтальна полиця карток ("Схожі товари", "Купуйте разом") */
+function ProductShelf({ title, items }) {
+  return (
+    <section className="mb-12">
+      <h2 className="text-2xl font-bold text-zinc-900 mb-5">{title}</h2>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {items.map((item) => (
+          <Link key={item.id} to={`/product/${item.slug || item.id}`} className="group rounded-2xl border border-zinc-200 bg-white p-3 transition-shadow hover:shadow-md">
+            <div className="aspect-square bg-zinc-50 rounded-xl p-4 mb-3 flex items-center justify-center overflow-hidden">
+              <img src={item.image} alt={item.name} className="product-image-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500" />
+            </div>
+            <h3 className="text-sm font-medium text-zinc-900 mb-1 group-hover:text-orange-600 transition-colors line-clamp-2 min-h-[2.5rem]">{item.name}</h3>
+            <div className="font-bold text-zinc-900">{formatUAH(item.price)}</div>
+          </Link>
+        ))}
+      </div>
+    </section>
   );
 }

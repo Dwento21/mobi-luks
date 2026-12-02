@@ -29,6 +29,7 @@ import { ensureOrderArchiveUpToDate } from './order-archive.js';
 import { ensureProductUploadsDir, migrateEmbeddedProductImagesToFiles, persistProductImages } from './product-image-storage.js';
 import { createBasODataSyncService } from './bas-odata-sync.js';
 import { PHYSICAL_STORES } from './config/stores.js';
+import { colorSiblings, loadVariantGroups } from './variant-groups.js';
 import { createCommerceMlRouter } from './commerceml/exchange-router.js';
 
 dotenv.config({ path: '.env.local' });
@@ -3006,6 +3007,12 @@ app.get('/api/products', async (req, res) => {
     if (brands.length) where.brand = { in: brands };
     if (inStock === true) where.stock_quantity = { gt: 0 };
 
+    // кольорові варіанти одного товару показуємо однією карткою (пошук і фільтр за кольором бачать усі)
+    if (!search && !color.length) {
+      const { hiddenIds } = await loadVariantGroups(prisma);
+      if (hiddenIds.length) where.id = { notIn: hiddenIds };
+    }
+
     if (priceFrom != null || priceTo != null) {
       where.price = {};
       if (priceFrom != null) where.price.gte = priceFrom;
@@ -3464,10 +3471,65 @@ app.get('/api/products/:idOrSlug', async (req, res) => {
       quantity: row.stock_quantity,
     }));
 
-    return res.json(jsonSafe({ product, storeStock }));
+    // інші кольори цього ж товару (разом із ним самим); порожньо, якщо колір один
+    const colorVariants = await colorSiblings(prisma, product);
+
+    return res.json(jsonSafe({ product, storeStock, colorVariants }));
   } catch (error) {
     console.error('[server] product error:', error);
     return res.status(500).json({ error: error?.message || 'Failed to fetch product' });
+  }
+});
+
+// Відгуки клієнтів: на сайті показуємо лише схвалені (status = published); нові потрапляють як pending.
+const reviewSubmitRateLimit = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, label: 'review-submit' });
+
+app.get('/api/products/:productId/reviews', async (req, res) => {
+  try {
+    const productId = parseProductId(req.params.productId);
+    if (!productId) return res.status(400).json({ error: 'Valid productId is required' });
+
+    const where = { product_id: productId, status: 'published' };
+    const [reviews, stats] = await Promise.all([
+      prisma.productReview.findMany({
+        where,
+        orderBy: { created_at: 'desc' },
+        take: 50,
+        select: { id: true, author_name: true, rating: true, body: true, created_at: true },
+      }),
+      prisma.productReview.aggregate({ where, _avg: { rating: true }, _count: { _all: true } }),
+    ]);
+
+    return res.json(jsonSafe({
+      reviews,
+      summary: { count: stats._count._all, average: stats._avg.rating == null ? 0 : Number(stats._avg.rating) },
+    }));
+  } catch (error) {
+    console.error('[server] reviews list error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch reviews' });
+  }
+});
+
+app.post('/api/products/:productId/reviews', reviewSubmitRateLimit, requireCsrf, async (req, res) => {
+  try {
+    const productId = parseProductId(req.params.productId);
+    if (!productId) return res.status(400).json({ error: 'Valid productId is required' });
+
+    const authorName = String(req.body?.name || '').trim().slice(0, 80);
+    const body = String(req.body?.text || '').trim().slice(0, 2000);
+    const rating = Math.floor(Number(req.body?.rating));
+    if (authorName.length < 2) return res.status(400).json({ error: 'Вкажіть імʼя' });
+    if (body.length < 5) return res.status(400).json({ error: 'Напишіть кілька слів про товар' });
+    if (!(rating >= 1 && rating <= 5)) return res.status(400).json({ error: 'Оцініть товар від 1 до 5' });
+
+    const product = await prisma.product.findUnique({ where: { id: productId }, select: { id: true, is_active: true } });
+    if (!product || product.is_active === false) return res.status(404).json({ error: 'Product not found' });
+
+    await prisma.productReview.create({ data: { product_id: productId, author_name: authorName, rating, body, status: 'pending' } });
+    return res.status(201).json({ ok: true, message: 'Дякуємо! Відгук зʼявиться на сайті після перевірки.' });
+  } catch (error) {
+    console.error('[server] review create error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to save review' });
   }
 });
 
