@@ -38,7 +38,11 @@ const normalize = (value) => String(value || '').toLowerCase().replace(/\s+/g, '
 function parseVariant(name) {
   // одиниця пам'яті ("g", "gb", "гб") лише якщо вона не початок слова ("Green")
   const match = String(name).match(/(\d{1,2})\s*\/\s*(\d{2,4})\s*(?:gb|гб|g(?![a-z]))?\s*(.*)$/i);
-  if (!match) return {};
+  if (!match) {
+    // кнопкові телефони без "RAM/ROM": беремо лише колір ("Nokia 150 2023 black", "black-orange")
+    const colorOnly = String(name).match(/\b(?:black|graphite|blue|gr[ae]y|red|green|teal|orange|purple|violet|pink|white|gold|silver|yellow|mint|khaki|lilac|peach|cyan)(?:-(?:black|blue|red|green|orange|gr[ae]y))?\b/i);
+    return colorOnly ? { color: colorOnly[0] } : {};
+  }
   const storageNumber = Number(match[2]);
   return {
     ram: `${match[1]} ГБ`,
@@ -70,7 +74,14 @@ try {
       const prefix = `${normalize(data.brand)} ${normalize(model.match)} `;
       // "exclude": регулярний вираз; товари з такою назвою пропускаємо (напр. "A16" не має чіпати "A16 5G")
       const excluded = model.exclude ? new RegExp(model.exclude, 'i') : null;
-      const matched = products.filter((product) => `${normalize(product.name)} `.startsWith(prefix) && !(excluded && excluded.test(product.name)));
+      // "include": регулярний вираз; беремо лише товари, у назві яких він є (напр. лише рік "2023")
+      const included = model.include ? new RegExp(model.include, 'i') : null;
+      const matched = products.filter(
+        (product) =>
+          `${normalize(product.name)} `.startsWith(prefix) &&
+          !(excluded && excluded.test(product.name)) &&
+          !(included && !included.test(product.name)),
+      );
       if (!matched.length) {
         stats.modelsWithoutProducts.push(`${data.brand} ${model.match}`);
         continue;
