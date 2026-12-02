@@ -64,7 +64,9 @@ try {
 
     for (const model of data.models) {
       const prefix = `${normalize(data.brand)} ${normalize(model.match)} `;
-      const matched = products.filter((product) => `${normalize(product.name)} `.startsWith(prefix));
+      // "exclude": регулярний вираз; товари з такою назвою пропускаємо (напр. "A16" не має чіпати "A16 5G")
+      const excluded = model.exclude ? new RegExp(model.exclude, 'i') : null;
+      const matched = products.filter((product) => `${normalize(product.name)} `.startsWith(prefix) && !(excluded && excluded.test(product.name)));
       if (!matched.length) {
         stats.modelsWithoutProducts.push(`${data.brand} ${model.match}`);
         continue;
