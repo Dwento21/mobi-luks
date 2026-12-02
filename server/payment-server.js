@@ -4,8 +4,32 @@ import dotenv from 'dotenv';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
-import { getDeliveryCost, normalizeDeliveryMethodKey, calculateCartSubtotal, calculateDiscountAmount } from '../lib/commerce.js';
+import { jwtVerify, SignJWT } from 'jose';
+import {
+  FREE_NOVA_POSHTA_THRESHOLD,
+  getDeliveryCost,
+  normalizeDeliveryMethodKey,
+  calculateCartSubtotal,
+  calculateDiscountAmount,
+} from '../lib/commerce.js';
+import {
+  getCategoryAliasCandidates,
+  getCanonicalCategoryLabel,
+  normalizeCategoryCollection,
+} from '../lib/category.js';
 import { normalizeUaPhone, roundCurrency } from '../lib/utils.js';
+import {
+  createPaymentProviderService,
+  PAYMENT_PROVIDER,
+  PAYMENT_STATUS,
+  REFUND_STATUS,
+  resolvePaymentProviderName,
+} from './payment-provider.js';
+import { ensureOrderArchiveUpToDate } from './order-archive.js';
+import { ensureProductUploadsDir, migrateEmbeddedProductImagesToFiles, persistProductImages } from './product-image-storage.js';
+import { createBasODataSyncService } from './bas-odata-sync.js';
+import { PHYSICAL_STORES } from './config/stores.js';
+import { createCommerceMlRouter } from './commerceml/exchange-router.js';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
@@ -19,7 +43,7 @@ const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
 const app = express();
 
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: false }));
 
 app.use((req, res, next) => {
@@ -32,7 +56,7 @@ app.use((req, res, next) => {
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-CSRF-Token');
 
   if (req.method === 'OPTIONS') {
     return res.sendStatus(origin && !allowedOrigins.has(origin) ? 403 : 204);
@@ -46,6 +70,8 @@ const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
 const novaPoshtaApiKey = process.env.NOVA_POSHTA_API_KEY;
 const jwtSecret = process.env.JWT_SECRET;
 const authCookieName = process.env.AUTH_COOKIE_NAME || 'mobi_luks_session';
+const csrfCookieName = process.env.CSRF_COOKIE_NAME || 'mobi_luks_csrf';
+const csrfHeaderName = 'x-csrf-token';
 const authCookieMaxAgeMs = 1000 * 60 * 60 * 24 * 30;
 const allowedOrigins = new Set(
   [frontendUrl, 'http://localhost:3000', 'http://127.0.0.1:3000', ...(process.env.ALLOWED_ORIGINS || '').split(',')]
@@ -54,14 +80,642 @@ const allowedOrigins = new Set(
 );
 const configuredPromoCode = String(process.env.PROMO_CODE || '').trim().toUpperCase();
 const configuredPromoDiscountPercent = Math.max(0, Number(process.env.PROMO_DISCOUNT_PERCENT || 20) || 0);
-const ORDER_STATUS_PROCESSING = 'Очікує в обробці';
-const ORDER_STATUS_PROCESSED = 'Оброблено';
+const ORDER_STATUS_PENDING = 'Очікує';
+const ORDER_STATUS_PROCESSING = 'В обробці';
+const ORDER_STATUS_PICKUP_PREPARING = 'Готується в магазині';
+const ORDER_STATUS_PICKUP_READY = 'Готове до видачі';
 const ORDER_STATUS_DELIVERED = 'Доставлено';
-const statusWhitelist = new Set([ORDER_STATUS_PROCESSING, ORDER_STATUS_PROCESSED, ORDER_STATUS_DELIVERED]);
+const ORDER_STATUS_PICKUP_COMPLETED = 'Видано';
+const ORDER_STATUS_CANCELLED = 'Скасовано';
+const ORDER_STATUS_REFUND_PENDING = 'Повернення коштів';
+const ORDER_STATUS_REFUNDED = 'Кошти повернено';
+const ORDER_STATUS_ERROR = 'Помилка';
+const PAYMENT_STATE_PENDING = 'pending';
+const PAYMENT_STATE_SUCCEEDED = 'succeeded';
+const PAYMENT_STATE_FAILED = 'failed';
+const PAYMENT_STATE_CANCELLED = 'cancelled';
+const ONLINE_PAYMENT_PROVIDER = PAYMENT_PROVIDER.LIQPAY;
+const onlinePaymentMethodKeys = new Set(['card', 'apple_pay', 'google_pay']);
+const statusWhitelist = new Set([
+  ORDER_STATUS_PENDING,
+  ORDER_STATUS_PROCESSING,
+  ORDER_STATUS_PICKUP_PREPARING,
+  ORDER_STATUS_PICKUP_READY,
+  ORDER_STATUS_DELIVERED,
+  ORDER_STATUS_PICKUP_COMPLETED,
+  ORDER_STATUS_CANCELLED,
+  ORDER_STATUS_REFUND_PENDING,
+  ORDER_STATUS_REFUNDED,
+  ORDER_STATUS_ERROR,
+]);
 const resetTokenTtlMinutes = Number(process.env.PASSWORD_RESET_TTL_MINUTES || 60);
 const emailRegex = /^\S+@\S+\.\S+$/;
 const isProduction = process.env.NODE_ENV === 'production';
 const authRateLimitStore = new Map();
+const jwtSecretKey = jwtSecret ? new TextEncoder().encode(jwtSecret) : null;
+const telegramBotToken = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
+const telegramAdminChatId = String(process.env.TELEGRAM_ADMIN_CHAT_ID || '').trim();
+const SITE_SETTINGS_KEY_HOME_ACCESSORY_CATEGORIES = 'home_accessory_categories';
+const SITE_SETTINGS_KEY_PROMOTIONS = 'promotions';
+const DEFAULT_HOME_ACCESSORY_CATEGORIES = [];
+const oneCApiToken = String(process.env.ONE_C_API_TOKEN || '').trim();
+const knownStoreIds = new Set(PHYSICAL_STORES.map((store) => store.id));
+const basODataSyncService = createBasODataSyncService({
+  prisma,
+  stores: PHYSICAL_STORES,
+  logger: console,
+});
+
+function sanitizeHomeAccessoryCategories(value) {
+  return []
+    .concat(value || [])
+    .map((category) => String(category || '').trim())
+    .filter(Boolean)
+    .filter((category, index, list) => list.findIndex((item) => item.toLowerCase() === category.toLowerCase()) === index)
+    .slice(0, 3);
+}
+
+function normalizePromoCodeInput(code) {
+  return String(code || '').trim().toUpperCase();
+}
+
+function normalizePromoDiscountPercent(value) {
+  const percent = Number(value);
+  if (!Number.isFinite(percent)) return 0;
+  return Math.min(100, Math.max(0, Math.round(percent * 100) / 100));
+}
+
+function getEnvPromotionFallback() {
+  if (!configuredPromoCode || configuredPromoDiscountPercent <= 0) return [];
+
+  return [{
+    id: `env-${configuredPromoCode.toLowerCase()}`,
+    code: configuredPromoCode,
+    discountPercent: configuredPromoDiscountPercent,
+    isActive: true,
+    createdAt: null,
+    updatedAt: null,
+  }];
+}
+
+function normalizePromotionRecord(value) {
+  const code = normalizePromoCodeInput(value?.code);
+  const discountPercent = normalizePromoDiscountPercent(value?.discountPercent);
+  if (!code || discountPercent <= 0) return null;
+
+  return {
+    id: String(value?.id || crypto.randomUUID()),
+    code,
+    discountPercent,
+    isActive: value?.isActive !== false,
+    createdAt: value?.createdAt || null,
+    updatedAt: value?.updatedAt || null,
+  };
+}
+
+function normalizePromotionCollection(value) {
+  const seen = new Set();
+  const rawPromotions = Array.isArray(value?.promotions) ? value.promotions : Array.isArray(value) ? value : [];
+
+  return rawPromotions
+    .map((item) => normalizePromotionRecord(item))
+    .filter(Boolean)
+    .filter((item) => {
+      if (seen.has(item.code)) return false;
+      seen.add(item.code);
+      return true;
+    });
+}
+
+function normalizeSiteSettingsValue(rowValue) {
+  if (!rowValue || typeof rowValue !== 'object') return {};
+  return rowValue;
+}
+
+function isMissingSiteSettingsTableError(error) {
+  return error?.code === '42P01'
+    || String(error?.message || '').includes('site_settings')
+    || String(error?.meta?.message || '').includes('site_settings');
+}
+
+async function ensureSiteSettingsTable() {
+  await prisma.$executeRaw`
+    create table if not exists public.site_settings (
+      key text primary key,
+      value jsonb not null default '{}'::jsonb,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    )
+  `;
+
+  await prisma.$executeRaw`
+    create or replace function public.set_updated_at()
+    returns trigger
+    language plpgsql
+    as $$
+    begin
+      new.updated_at = now();
+      return new;
+    end;
+    $$
+  `;
+
+  await prisma.$executeRaw`drop trigger if exists trg_site_settings_updated_at on public.site_settings`;
+  await prisma.$executeRaw`
+    create trigger trg_site_settings_updated_at
+    before update on public.site_settings
+    for each row execute function public.set_updated_at()
+  `;
+}
+
+async function getHomePageSettings() {
+  try {
+    const rows = await prisma.$queryRaw`
+      select value
+      from public.site_settings
+      where key = ${SITE_SETTINGS_KEY_HOME_ACCESSORY_CATEGORIES}
+      limit 1
+    `;
+    const saved = normalizeSiteSettingsValue(rows?.[0]?.value);
+
+    return {
+      homeAccessoryCategories: sanitizeHomeAccessoryCategories(saved.homeAccessoryCategories),
+    };
+  } catch (error) {
+    if (isMissingSiteSettingsTableError(error)) {
+      await ensureSiteSettingsTable().catch(() => {});
+      return {
+        homeAccessoryCategories: DEFAULT_HOME_ACCESSORY_CATEGORIES,
+      };
+    }
+
+    throw error;
+  }
+}
+
+async function saveHomePageSettings(input) {
+  const homeAccessoryCategories = sanitizeHomeAccessoryCategories(input?.homeAccessoryCategories);
+  const value = { homeAccessoryCategories };
+  const valueJson = JSON.stringify(value);
+
+  async function upsertHomePageSettings() {
+    await prisma.$executeRaw`
+      insert into public.site_settings (key, value)
+      values (${SITE_SETTINGS_KEY_HOME_ACCESSORY_CATEGORIES}, ${valueJson}::jsonb)
+      on conflict (key)
+      do update set value = excluded.value, updated_at = now()
+    `;
+  }
+
+  try {
+    await upsertHomePageSettings();
+  } catch (error) {
+    if (!isMissingSiteSettingsTableError(error)) {
+      throw error;
+    }
+
+    await ensureSiteSettingsTable();
+    await upsertHomePageSettings();
+  }
+
+  return value;
+}
+
+async function getPromotionsSettings() {
+  try {
+    const rows = await prisma.$queryRaw`
+      select value
+      from public.site_settings
+      where key = ${SITE_SETTINGS_KEY_PROMOTIONS}
+      limit 1
+    `;
+    if (rows?.[0]) {
+      const saved = normalizeSiteSettingsValue(rows[0].value);
+      return normalizePromotionCollection(saved);
+    }
+
+    return getEnvPromotionFallback();
+  } catch (error) {
+    if (isMissingSiteSettingsTableError(error)) {
+      await ensureSiteSettingsTable().catch(() => {});
+      return getEnvPromotionFallback();
+    }
+
+    throw error;
+  }
+}
+
+async function savePromotionsSettings(promotionsInput) {
+  const promotions = normalizePromotionCollection(promotionsInput);
+  const now = new Date().toISOString();
+  const value = {
+    promotions: promotions.map((promotion) => ({
+      ...promotion,
+      createdAt: promotion.createdAt || now,
+      updatedAt: promotion.updatedAt || now,
+    })),
+  };
+  const valueJson = JSON.stringify(value);
+
+  async function upsertPromotionsSettings() {
+    await prisma.$executeRaw`
+      insert into public.site_settings (key, value)
+      values (${SITE_SETTINGS_KEY_PROMOTIONS}, ${valueJson}::jsonb)
+      on conflict (key)
+      do update set value = excluded.value, updated_at = now()
+    `;
+  }
+
+  try {
+    await upsertPromotionsSettings();
+  } catch (error) {
+    if (!isMissingSiteSettingsTableError(error)) {
+      throw error;
+    }
+
+    await ensureSiteSettingsTable();
+    await upsertPromotionsSettings();
+  }
+
+  return value.promotions;
+}
+
+function normalizeOrderStatusValue(status, fallback = ORDER_STATUS_PENDING) {
+  const normalized = String(status || '').trim().toLowerCase();
+
+  if (!normalized) return fallback;
+
+  if (['refund_pending', 'refunding', 'pending_refund', 'повернення коштів'].includes(normalized)) {
+    return ORDER_STATUS_REFUND_PENDING;
+  }
+
+  if (['refunded', 'refund_succeeded', 'кошти повернено'].includes(normalized)) {
+    return ORDER_STATUS_REFUNDED;
+  }
+
+  if (['error', 'failed', 'payment_error', 'помилка'].includes(normalized)) {
+    return ORDER_STATUS_ERROR;
+  }
+
+  if (['cancelled', 'canceled', 'скасовано'].includes(normalized)) {
+    return ORDER_STATUS_CANCELLED;
+  }
+
+  if (['issued', 'picked_up', 'completed_pickup', 'видано'].includes(normalized)) {
+    return ORDER_STATUS_PICKUP_COMPLETED;
+  }
+
+  if (['ready_for_pickup', 'pickup_ready', 'ready', 'готове до видачі'].includes(normalized)) {
+    return ORDER_STATUS_PICKUP_READY;
+  }
+
+  if (['pickup_preparing', 'pickup_processing', 'preparing_pickup', 'готується в магазині'].includes(normalized)) {
+    return ORDER_STATUS_PICKUP_PREPARING;
+  }
+
+  if (normalized === 'delivered' || normalized === 'доставлено') {
+    return ORDER_STATUS_DELIVERED;
+  }
+
+  if (['processing', 'processed', 'в обробці', 'оброблено'].includes(normalized)) {
+    return ORDER_STATUS_PROCESSING;
+  }
+
+  if (['pending', 'очікує', 'очікує в обробці'].includes(normalized)) {
+    return ORDER_STATUS_PENDING;
+  }
+
+  return fallback;
+}
+
+function normalizeOrderStatusFilters(values = []) {
+  const uniqueStatuses = new Set();
+
+  values.forEach((rawValue) => {
+    const candidates = [
+      String(rawValue || '').trim(),
+      String(rawValue || '').replace(/\+/g, ' ').trim(),
+    ].filter(Boolean);
+
+    candidates.forEach((candidate) => {
+      const normalized = normalizeOrderStatusValue(candidate, null);
+      if (normalized && statusWhitelist.has(normalized)) {
+        uniqueStatuses.add(normalized);
+      }
+    });
+  });
+
+  return [...uniqueStatuses];
+}
+
+function normalizePaymentMethodKey(value) {
+  const normalized = String(value || '').trim().toLowerCase();
+
+  if (!normalized) return 'cash';
+  if (normalized.includes('apple')) return 'apple_pay';
+  if (normalized.includes('google')) return 'google_pay';
+  if (normalized.includes('card') || normalized.includes('карт')) return 'card';
+  if (normalized.includes('cash') || normalized.includes('отриман')) return 'cash';
+  if (normalized.includes('bank') || normalized.includes('безгот')) return 'bank';
+  return normalized;
+}
+
+function isOnlinePaymentMethod(value) {
+  return onlinePaymentMethodKeys.has(normalizePaymentMethodKey(value));
+}
+
+function isPickupOrder(orderLike) {
+  return normalizeDeliveryMethodKey(orderLike?.delivery_method) === 'pickup';
+}
+
+function isCompletedOrderStatus(status) {
+  const normalized = normalizeOrderStatusValue(status);
+  return normalized === ORDER_STATUS_DELIVERED || normalized === ORDER_STATUS_PICKUP_COMPLETED;
+}
+
+function isTerminalOrderStatus(status) {
+  const normalized = normalizeOrderStatusValue(status);
+  return normalized === ORDER_STATUS_DELIVERED
+    || normalized === ORDER_STATUS_PICKUP_COMPLETED
+    || normalized === ORDER_STATUS_CANCELLED
+    || normalized === ORDER_STATUS_REFUND_PENDING
+    || normalized === ORDER_STATUS_REFUNDED
+    || normalized === ORDER_STATUS_ERROR;
+}
+
+function normalizePaymentProvider(value, { offlineFallback = PAYMENT_PROVIDER.OFFLINE } = {}) {
+  return resolvePaymentProviderName(value || offlineFallback);
+}
+
+function normalizePaymentStatus(value, fallback = PAYMENT_STATUS.PENDING) {
+  const normalized = String(value || '').trim().toLowerCase();
+
+  if (!normalized) return fallback;
+  if (normalized === PAYMENT_STATUS.AUTHORIZED) return PAYMENT_STATUS.AUTHORIZED;
+  if (normalized === PAYMENT_STATUS.PAID) return PAYMENT_STATUS.PAID;
+  if (normalized === PAYMENT_STATUS.FAILED) return PAYMENT_STATUS.FAILED;
+  if (normalized === PAYMENT_STATUS.CANCELLED) return PAYMENT_STATUS.CANCELLED;
+  if (normalized === PAYMENT_STATUS.VOIDED) return PAYMENT_STATUS.VOIDED;
+  if (normalized === PAYMENT_STATUS.REFUND_PENDING) return PAYMENT_STATUS.REFUND_PENDING;
+  if (normalized === PAYMENT_STATUS.REFUNDED) return PAYMENT_STATUS.REFUNDED;
+  if (normalized === PAYMENT_STATUS.REFUND_FAILED) return PAYMENT_STATUS.REFUND_FAILED;
+  return fallback;
+}
+
+function normalizeRefundStatus(value, fallback = REFUND_STATUS.NONE) {
+  const normalized = String(value || '').trim().toLowerCase();
+
+  if (!normalized) return fallback;
+  if (normalized === REFUND_STATUS.NOT_REQUIRED) return REFUND_STATUS.NOT_REQUIRED;
+  if (normalized === REFUND_STATUS.PENDING) return REFUND_STATUS.PENDING;
+  if (normalized === REFUND_STATUS.SUCCEEDED) return REFUND_STATUS.SUCCEEDED;
+  if (normalized === REFUND_STATUS.FAILED) return REFUND_STATUS.FAILED;
+  return fallback;
+}
+
+function isOnlinePaymentProvider(provider) {
+  return normalizePaymentProvider(provider) !== PAYMENT_PROVIDER.OFFLINE;
+}
+
+function shouldAttemptVoid(paymentStatus) {
+  return normalizePaymentStatus(paymentStatus) === PAYMENT_STATUS.AUTHORIZED;
+}
+
+function shouldAttemptRefund(paymentStatus) {
+  const normalized = normalizePaymentStatus(paymentStatus);
+  return normalized === PAYMENT_STATUS.PAID || normalized === PAYMENT_STATUS.REFUND_FAILED;
+}
+
+function getNextOrderStatus(existingOrder) {
+  const normalizedExistingStatus = normalizeOrderStatusValue(existingOrder?.status);
+
+  if (isPickupOrder(existingOrder)) {
+    if (normalizedExistingStatus === ORDER_STATUS_PICKUP_PREPARING) return ORDER_STATUS_PICKUP_READY;
+    if (normalizedExistingStatus === ORDER_STATUS_PICKUP_READY) return ORDER_STATUS_PICKUP_COMPLETED;
+    if (normalizedExistingStatus === ORDER_STATUS_PICKUP_COMPLETED) return ORDER_STATUS_PICKUP_COMPLETED;
+    return ORDER_STATUS_PICKUP_PREPARING;
+  }
+
+  if (normalizedExistingStatus === ORDER_STATUS_PROCESSING) return ORDER_STATUS_DELIVERED;
+  if (normalizedExistingStatus === ORDER_STATUS_DELIVERED) return ORDER_STATUS_DELIVERED;
+  return ORDER_STATUS_PROCESSING;
+}
+
+function formatTelegramAmount(value) {
+  const amount = roundCurrency(toNumber(value, 0));
+  return `${amount.toFixed(2)} грн`;
+}
+
+function formatTelegramPaymentStatus(paymentStatus) {
+  const normalized = normalizePaymentStatus(paymentStatus, PAYMENT_STATUS.PENDING);
+
+  if ([PAYMENT_STATUS.PAID, PAYMENT_STATUS.AUTHORIZED].includes(normalized)) {
+    return 'Оплачено';
+  }
+
+  return 'Очікує на оплату';
+}
+
+function formatTelegramOrderStatus(status) {
+  const normalized = normalizeOrderStatusValue(status);
+
+  if (normalized === ORDER_STATUS_CANCELLED) {
+    return 'СКАСОВАНО';
+  }
+
+  if (normalized === ORDER_STATUS_PICKUP_COMPLETED) {
+    return 'ВИДАНО';
+  }
+
+  if (normalized === ORDER_STATUS_REFUND_PENDING) {
+    return 'СКАСОВАНО / ПОВЕРНЕННЯ КОШТІВ';
+  }
+
+  if (normalized === ORDER_STATUS_REFUNDED) {
+    return 'СКАСОВАНО / КОШТИ ПОВЕРНЕНО';
+  }
+
+  return normalized;
+}
+
+async function sendTelegramNotification(message) {
+  if (!telegramBotToken || !telegramAdminChatId || !message) return { ok: false };
+
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${telegramBotToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: telegramAdminChatId,
+        text: message,
+        disable_web_page_preview: true,
+      }),
+    });
+
+    if (!response.ok) {
+      const payload = await response.text().catch(() => '');
+      console.error('[server] telegram notification failed:', payload || response.statusText);
+      return { ok: false };
+    }
+
+    const payload = await response.json().catch(() => null);
+    return {
+      ok: true,
+      chatId: String(payload?.result?.chat?.id || telegramAdminChatId),
+      messageId: Number(payload?.result?.message_id || 0) || null,
+    };
+  } catch (error) {
+    console.error('[server] telegram request failed:', error);
+    return { ok: false };
+  }
+}
+
+async function editTelegramNotification({ chatId, messageId, message }) {
+  if (!telegramBotToken || !chatId || !messageId || !message) return { ok: false };
+
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${telegramBotToken}/editMessageText`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        message_id: messageId,
+        text: message,
+        disable_web_page_preview: true,
+      }),
+    });
+
+    if (!response.ok) {
+      const payload = await response.text().catch(() => '');
+      if (payload.includes('message is not modified')) {
+        return { ok: true, notModified: true };
+      }
+      console.error('[server] telegram edit failed:', payload || response.statusText);
+      return { ok: false };
+    }
+
+    return { ok: true };
+  } catch (error) {
+    console.error('[server] telegram edit request failed:', error);
+    return { ok: false };
+  }
+}
+
+async function getOrderTelegramMessageTarget(orderNumber) {
+  if (!orderNumber) return null;
+
+  try {
+    const rows = await prisma.$queryRaw`
+      select telegram_chat_id, telegram_message_id
+      from public.orders
+      where order_number = ${orderNumber}
+      limit 1
+    `;
+    const row = rows?.[0];
+    if (!row?.telegram_message_id) return null;
+
+    return {
+      chatId: String(row.telegram_chat_id || telegramAdminChatId),
+      messageId: Number(row.telegram_message_id),
+    };
+  } catch (error) {
+    if (error?.code === '42703' || String(error?.message || '').includes('telegram_message_id')) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+async function saveOrderTelegramMessageTarget(orderNumber, { chatId, messageId }) {
+  if (!orderNumber || !chatId || !messageId) return false;
+
+  try {
+    await prisma.$executeRaw`
+      update public.orders
+      set telegram_chat_id = ${String(chatId)}, telegram_message_id = ${Number(messageId)}
+      where order_number = ${orderNumber}
+    `;
+    return true;
+  } catch (error) {
+    if (error?.code === '42703' || String(error?.message || '').includes('telegram_message_id')) {
+      console.warn('[server] telegram message tracking columns are missing; run database migrations to enable Telegram edits.');
+      return false;
+    }
+    throw error;
+  }
+}
+
+async function upsertOrderTelegramNotification({ orderNumber, message }) {
+  if (!telegramBotToken || !telegramAdminChatId || !message) return { ok: false };
+
+  const existingTarget = await getOrderTelegramMessageTarget(orderNumber).catch((error) => {
+    console.error('[server] telegram target lookup failed:', error);
+    return null;
+  });
+
+  if (existingTarget?.messageId) {
+    const edited = await editTelegramNotification({
+      chatId: existingTarget.chatId,
+      messageId: existingTarget.messageId,
+      message,
+    });
+    if (edited.ok) return { ...edited, edited: true };
+  }
+
+  const sent = await sendTelegramNotification(message);
+  if (sent.ok && sent.messageId) {
+    await saveOrderTelegramMessageTarget(orderNumber, sent).catch((error) => {
+      console.error('[server] telegram target save failed:', error);
+    });
+  }
+
+  return { ...sent, edited: false };
+}
+
+function buildPickupOrderTelegramMessage({
+  actionLabel,
+  orderNumber,
+  pickupStore,
+  pickupAddress,
+  customerName,
+  customerPhone,
+  status,
+  paymentStatus,
+  total,
+  isCritical = false,
+}) {
+  const formattedStatus = status ? formatTelegramOrderStatus(status) : '';
+  const isCompletedPickup = normalizeOrderStatusValue(status) === ORDER_STATUS_PICKUP_COMPLETED;
+
+  return [
+    isCritical
+      ? 'УВАГА! САМОВИВІЗ СКАСОВАНО'
+      : isCompletedPickup
+        ? 'САМОВИВІЗ ВИДАНО КЛІЄНТУ'
+        : 'Самовивіз Мобі-Люкс',
+    (isCritical || isCompletedPickup) ? '========================' : '',
+    actionLabel ? `Подія: ${actionLabel}` : '',
+    orderNumber ? `Замовлення: ${orderNumber}` : '',
+    pickupStore ? `Магазин: ${pickupStore}` : '',
+    pickupAddress ? `Адреса: ${pickupAddress}` : '',
+    customerName ? `Клієнт: ${customerName}` : '',
+    customerPhone ? `Телефон: ${customerPhone}` : '',
+    formattedStatus ? `Статус: ${formattedStatus}` : '',
+    `Оплата: ${formatTelegramPaymentStatus(paymentStatus)}`,
+    total != null ? `Сума: ${formatTelegramAmount(total)}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+async function notifyPickupOrderEvent(payload) {
+  if (!telegramBotToken || !telegramAdminChatId) return { ok: false };
+  const message = buildPickupOrderTelegramMessage(payload);
+  return upsertOrderTelegramNotification({
+    orderNumber: payload.orderNumber,
+    message,
+  });
+}
 
 if (!process.env.DATABASE_URL) {
   console.error('[server] DATABASE_URL is not configured');
@@ -69,130 +723,6 @@ if (!process.env.DATABASE_URL) {
 
 if (!jwtSecret) {
   console.error('[server] JWT_SECRET is not configured');
-}
-
-async function ensureFavoritesSchema() {
-  await prisma.$executeRawUnsafe(`
-    DO $$
-    DECLARE
-      has_zero_columns boolean;
-    BEGIN
-      SELECT EXISTS (
-        SELECT 1
-        FROM pg_class c
-        JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public'
-          AND c.relname = 'favorites'
-          AND c.relkind = 'r'
-          AND c.relnatts = 0
-      ) INTO has_zero_columns;
-
-      IF has_zero_columns THEN
-        DROP TABLE public.favorites;
-      END IF;
-    END $$;
-  `);
-
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "favorites" (
-      "id" BIGSERIAL PRIMARY KEY,
-      "user_id" UUID NOT NULL,
-      "product_id" BIGINT NOT NULL,
-      "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-
-  await prisma.$executeRawUnsafe(`
-    ALTER TABLE "favorites"
-    ADD COLUMN IF NOT EXISTS "user_id" UUID
-  `);
-
-  await prisma.$executeRawUnsafe(`
-    ALTER TABLE "favorites"
-    ADD COLUMN IF NOT EXISTS "product_id" BIGINT
-  `);
-
-  await prisma.$executeRawUnsafe(`
-    ALTER TABLE "favorites"
-    ADD COLUMN IF NOT EXISTS "created_at" TIMESTAMPTZ(6) NOT NULL DEFAULT CURRENT_TIMESTAMP
-  `);
-
-  await prisma.$executeRawUnsafe(`
-    CREATE UNIQUE INDEX IF NOT EXISTS "favorites_user_id_product_id_key"
-    ON "favorites"("user_id", "product_id")
-  `);
-
-  await prisma.$executeRawUnsafe(`
-    CREATE INDEX IF NOT EXISTS "idx_favorites_user_id"
-    ON "favorites"("user_id")
-  `);
-
-  await prisma.$executeRawUnsafe(`
-    CREATE INDEX IF NOT EXISTS "idx_favorites_product_id"
-    ON "favorites"("product_id")
-  `);
-
-  await prisma.$executeRawUnsafe(`
-    DO $$
-    BEGIN
-      IF NOT EXISTS (
-        SELECT 1
-        FROM pg_constraint
-        WHERE conname = 'favorites_user_id_fkey'
-      ) THEN
-        ALTER TABLE "favorites"
-        ADD CONSTRAINT "favorites_user_id_fkey"
-        FOREIGN KEY ("user_id") REFERENCES "users"("id")
-        ON DELETE CASCADE
-        ON UPDATE NO ACTION;
-      END IF;
-    END $$;
-  `);
-
-  await prisma.$executeRawUnsafe(`
-    DO $$
-    BEGIN
-      IF NOT EXISTS (
-        SELECT 1
-        FROM pg_constraint
-        WHERE conname = 'favorites_product_id_fkey'
-      ) THEN
-        ALTER TABLE "favorites"
-        ADD CONSTRAINT "favorites_product_id_fkey"
-        FOREIGN KEY ("product_id") REFERENCES "products"("id")
-        ON DELETE CASCADE
-        ON UPDATE NO ACTION;
-      END IF;
-    END $$;
-  `);
-}
-
-async function ensureOrderStatusSchema() {
-  await prisma.$executeRawUnsafe(`
-    DO $$
-    BEGIN
-      IF to_regclass('public.orders') IS NULL THEN
-        RETURN;
-      END IF;
-
-      ALTER TABLE public.orders
-      DROP CONSTRAINT IF EXISTS orders_status_check;
-
-      UPDATE public.orders
-      SET status = CASE
-        WHEN lower(coalesce(status, '')) IN ('delivered', 'доставлено') THEN 'Доставлено'
-        WHEN lower(coalesce(status, '')) IN ('processed', 'оброблено') THEN 'Оброблено'
-        ELSE 'Очікує в обробці'
-      END;
-
-      ALTER TABLE public.orders
-      ALTER COLUMN status SET DEFAULT 'Очікує в обробці';
-
-      ALTER TABLE public.orders
-      ADD CONSTRAINT orders_status_check
-      CHECK (status IN ('Очікує в обробці', 'Оброблено', 'Доставлено'));
-    END $$;
-  `);
 }
 
 function toNumber(value, fallback = 0) {
@@ -236,7 +766,7 @@ function slugifyName(value) {
   return String(value || '')
     .toLowerCase()
     .trim()
-    .replace(/['’"`]/g, '')
+    .replace(/['вЂ™"`]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 120);
@@ -249,6 +779,10 @@ function hashResetToken(rawToken) {
 function sanitizeArray(value) {
   if (!Array.isArray(value)) return [];
   return value.map((item) => String(item || '').trim()).filter(Boolean);
+}
+
+function uniqueStringArray(values = []) {
+  return [...new Set(values.map((item) => String(item || '').trim()).filter(Boolean))];
 }
 
 function parseSpecs(value) {
@@ -347,42 +881,43 @@ function buildLiqPaySignature(privateKey, data) {
     .digest('base64');
 }
 
+function isSafeEqualString(left, right) {
+  const leftBuffer = Buffer.from(String(left || ''), 'utf8');
+  const rightBuffer = Buffer.from(String(right || ''), 'utf8');
+  return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
+}
+
 function resolvePayTypes(method) {
   if (method === 'apple_pay') return 'apay';
   if (method === 'google_pay') return 'gpay';
   return 'card';
 }
 
-function mapLiqPayStatusToOrderStatus(liqpayStatus) {
-  const status = String(liqpayStatus || '').toLowerCase();
-  if (['success', 'sandbox', 'subscribed', 'wait_accept', 'wait_secure', 'processing', 'hold_wait', 'cash_wait'].includes(status)) {
-    return ORDER_STATUS_PROCESSING;
+async function signToken(payload) {
+  if (!jwtSecretKey) throw new Error('JWT secret is not configured');
+
+  const expiresAt = Number(payload?.exp);
+  const token = new SignJWT({
+    email: payload?.email || '',
+    isAdmin: payload?.isAdmin === true,
+  })
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setSubject(String(payload?.sub || ''));
+
+  if (Number.isFinite(expiresAt) && expiresAt > 0) {
+    token.setExpirationTime(expiresAt);
   }
-  return ORDER_STATUS_PROCESSING;
+
+  return token.sign(jwtSecretKey);
 }
 
-function base64url(input) {
-  return Buffer.from(input).toString('base64url');
-}
-
-function signToken(payload) {
-  const header = base64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-  const body = base64url(JSON.stringify(payload));
-  const signature = crypto.createHmac('sha256', jwtSecret).update(`${header}.${body}`).digest('base64url');
-  return `${header}.${body}.${signature}`;
-}
-
-function verifyToken(token) {
+async function verifyToken(token) {
   try {
-    const [header, body, signature] = String(token || '').split('.');
-    if (!header || !body || !signature) return null;
-
-    const expected = crypto.createHmac('sha256', jwtSecret).update(`${header}.${body}`).digest('base64url');
-    if (signature !== expected) return null;
-
-    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-    if (!payload?.sub || !payload?.exp) return null;
-    if (Date.now() >= payload.exp * 1000) return null;
+    if (!jwtSecretKey) return null;
+    const { payload } = await jwtVerify(String(token || ''), jwtSecretKey, {
+      algorithms: ['HS256'],
+    });
+    if (!payload?.sub) return null;
     return payload;
   } catch {
     return null;
@@ -433,9 +968,12 @@ function serializeCookie(name, value, options = {}) {
   return parts.join('; ');
 }
 
-function setAuthCookie(res, token) {
-  res.setHeader(
-    'Set-Cookie',
+function createCsrfToken() {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+function setSessionCookies(res, token, csrfToken = createCsrfToken()) {
+  res.setHeader('Set-Cookie', [
     serializeCookie(authCookieName, token, {
       maxAge: authCookieMaxAgeMs / 1000,
       path: '/',
@@ -443,12 +981,17 @@ function setAuthCookie(res, token) {
       sameSite: 'Lax',
       secure: isProduction,
     }),
-  );
+    serializeCookie(csrfCookieName, csrfToken, {
+      maxAge: authCookieMaxAgeMs / 1000,
+      path: '/',
+      sameSite: 'Lax',
+      secure: isProduction,
+    }),
+  ]);
 }
 
-function clearAuthCookie(res) {
-  res.setHeader(
-    'Set-Cookie',
+function clearSessionCookies(res) {
+  res.setHeader('Set-Cookie', [
     serializeCookie(authCookieName, '', {
       maxAge: 0,
       path: '/',
@@ -456,7 +999,38 @@ function clearAuthCookie(res) {
       sameSite: 'Lax',
       secure: isProduction,
     }),
-  );
+    serializeCookie(csrfCookieName, '', {
+      maxAge: 0,
+      path: '/',
+      sameSite: 'Lax',
+      secure: isProduction,
+    }),
+  ]);
+}
+
+function ensureSessionCsrfCookie(req, res) {
+  const cookies = parseCookies(req.headers.cookie);
+  const sessionToken = cookies[authCookieName];
+  if (!sessionToken) return;
+
+  const csrfToken = cookies[csrfCookieName] || createCsrfToken();
+  setSessionCookies(res, sessionToken, csrfToken);
+}
+
+function requireCsrf(req, res, next) {
+  const cookies = parseCookies(req.headers.cookie);
+  const sessionToken = cookies[authCookieName];
+
+  if (!sessionToken) return next();
+
+  const cookieToken = String(cookies[csrfCookieName] || '').trim();
+  const headerToken = String(req.headers[csrfHeaderName] || '').trim();
+
+  if (!cookieToken || !headerToken || headerToken !== cookieToken) {
+    return res.status(403).json({ error: 'CSRF token mismatch' });
+  }
+
+  return next();
 }
 
 function getClientIp(req) {
@@ -492,11 +1066,13 @@ function createRateLimiter({ windowMs, max, label }) {
 
 const loginRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, label: 'login' });
 const registerRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 5, label: 'register' });
+const orderRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20, label: 'order' });
+const paymentSessionRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20, label: 'payment-session' });
 
-function resolvePromoConfig(code) {
-  const normalizedCode = String(code || '').trim().toUpperCase();
+async function resolvePromoConfig(code) {
+  const normalizedCode = normalizePromoCodeInput(code);
 
-  if (!normalizedCode || !configuredPromoCode || normalizedCode !== configuredPromoCode) {
+  if (!normalizedCode) {
     return {
       valid: false,
       code: normalizedCode,
@@ -504,10 +1080,13 @@ function resolvePromoConfig(code) {
     };
   }
 
+  const promotions = await getPromotionsSettings();
+  const promo = promotions.find((item) => item.isActive && item.code === normalizedCode && item.discountPercent > 0);
+
   return {
-    valid: configuredPromoDiscountPercent > 0,
+    valid: Boolean(promo),
     code: normalizedCode,
-    discountPercent: configuredPromoDiscountPercent,
+    discountPercent: promo?.discountPercent || 0,
   };
 }
 
@@ -523,7 +1102,7 @@ function extractAuthToken(req) {
 }
 
 function jsonSafe(value) {
-  if (typeof value === 'bigint') return Number(value);
+  if (typeof value === 'bigint') return String(value);
   if (value instanceof Prisma.Decimal) return Number(value);
   if (value instanceof Date) return value.toISOString();
   if (Array.isArray(value)) return value.map(jsonSafe);
@@ -531,6 +1110,152 @@ function jsonSafe(value) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, jsonSafe(v)]));
   }
   return value;
+}
+
+function requireOneCApi(req, res, next) {
+  if (!oneCApiToken) {
+    return res.status(503).json({ error: 'ONE_C_API_TOKEN is not configured' });
+  }
+
+  const authHeader = String(req.headers.authorization || '').trim();
+  const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const headerToken = String(req.headers['x-1c-token'] || '').trim();
+
+  if (bearerToken !== oneCApiToken && headerToken !== oneCApiToken) {
+    return res.status(401).json({ error: 'Invalid 1C integration token' });
+  }
+
+  return next();
+}
+
+function normalizeStoreId(value) {
+  return String(value || '').trim();
+}
+
+function normalizeInventoryQuantity(value) {
+  const quantity = Number(value);
+  if (!Number.isFinite(quantity)) return null;
+  return Math.max(0, Math.floor(quantity));
+}
+
+async function ensurePhysicalStoresSeeded() {
+  await Promise.all(
+    PHYSICAL_STORES.map((store) => prisma.store.upsert({
+      where: { id: store.id },
+      create: store,
+      update: {
+        name: store.name,
+        address: store.address,
+        is_active: true,
+        updated_at: new Date(),
+      },
+    })),
+  );
+}
+
+async function recalculateProductStock(tx, productIds) {
+  const ids = [...new Set(productIds.map((id) => String(id)).filter(Boolean))];
+
+  for (const id of ids) {
+    const productId = BigInt(id);
+    const aggregate = await tx.storeInventory.aggregate({
+      where: { product_id: productId },
+      _sum: { stock_quantity: true },
+    });
+
+    await tx.product.update({
+      where: { id: productId },
+      data: {
+        stock_quantity: aggregate._sum.stock_quantity || 0,
+        updated_at: new Date(),
+      },
+    });
+  }
+}
+
+async function findProductForInventory(tx, item) {
+  const productId = parseProductId(item?.productId || item?.product_id);
+  if (productId) {
+    const product = await tx.product.findUnique({ where: { id: productId } });
+    if (product) return product;
+  }
+
+  const sku = String(item?.sku || item?.article || item?.code || '').trim();
+  if (sku) {
+    const product = await tx.product.findUnique({ where: { sku } });
+    if (product) return product;
+  }
+
+  return null;
+}
+
+async function syncInventoryFromOneC(itemsInput) {
+  const items = Array.isArray(itemsInput) ? itemsInput : [];
+  const result = {
+    received: items.length,
+    updated: 0,
+    skipped: 0,
+    errors: [],
+  };
+
+  await prisma.$transaction(async (tx) => {
+    const changedProductIds = [];
+
+    for (const [index, item] of items.entries()) {
+      const storeId = normalizeStoreId(item?.storeId || item?.store_id || item?.warehouseId || item?.warehouse_id);
+      const stockQuantity = normalizeInventoryQuantity(item?.stockQuantity ?? item?.stock_quantity ?? item?.quantity ?? item?.stock);
+
+      if (!knownStoreIds.has(storeId)) {
+        result.skipped += 1;
+        result.errors.push({ index, reason: 'unknown_store', storeId });
+        continue;
+      }
+
+      if (stockQuantity == null) {
+        result.skipped += 1;
+        result.errors.push({ index, reason: 'invalid_stock_quantity' });
+        continue;
+      }
+
+      const product = await findProductForInventory(tx, item);
+      if (!product) {
+        result.skipped += 1;
+        result.errors.push({ index, reason: 'product_not_found', sku: item?.sku || item?.article || item?.code || null });
+        continue;
+      }
+
+      const externalUpdatedAt = item?.updatedAt || item?.updated_at ? new Date(item.updatedAt || item.updated_at) : null;
+
+      await tx.storeInventory.upsert({
+        where: {
+          store_id_product_id: {
+            store_id: storeId,
+            product_id: product.id,
+          },
+        },
+        create: {
+          store_id: storeId,
+          product_id: product.id,
+          stock_quantity: stockQuantity,
+          external_product_id: item?.externalProductId || item?.external_product_id || null,
+          external_updated_at: externalUpdatedAt && Number.isFinite(externalUpdatedAt.getTime()) ? externalUpdatedAt : null,
+        },
+        update: {
+          stock_quantity: stockQuantity,
+          external_product_id: item?.externalProductId || item?.external_product_id || null,
+          external_updated_at: externalUpdatedAt && Number.isFinite(externalUpdatedAt.getTime()) ? externalUpdatedAt : null,
+          updated_at: new Date(),
+        },
+      });
+
+      changedProductIds.push(product.id);
+      result.updated += 1;
+    }
+
+    await recalculateProductStock(tx, changedProductIds);
+  }, { timeout: 30000 });
+
+  return result;
 }
 
 function toAuthPayload(userRecord) {
@@ -556,7 +1281,7 @@ function toAuthPayload(userRecord) {
 
 function isNovaPoshtaMethod(methodValue) {
   const method = String(methodValue || '').toLowerCase();
-  return method.includes('nova') || method.includes('нова') || method.includes('novaposhta');
+  return method.includes('nova') || method.includes('РЅРѕРІР°') || method.includes('novaposhta');
 }
 
 function getMultiQueryValues(req, key) {
@@ -690,6 +1415,87 @@ function normalizeProductForAdvancedFilters(product) {
   };
 }
 
+function flattenFilterText(value, output = []) {
+  if (value == null) return output;
+  if (Array.isArray(value)) {
+    value.forEach((item) => flattenFilterText(item, output));
+    return output;
+  }
+  if (typeof value === 'object') {
+    Object.entries(value).forEach(([key, item]) => {
+      output.push(key);
+      flattenFilterText(item, output);
+    });
+    return output;
+  }
+  output.push(String(value));
+  return output;
+}
+
+function normalizeSearchText(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[’'"]/g, '')
+    .replace(/[–—-]/g, ' ')
+    .replace(/[^\p{L}\p{N}.+]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildProductSearchText(product) {
+  const parts = [
+    product?.name,
+    product?.category,
+    product?.brand,
+    product?.description,
+    ...asArray(product?.colors),
+    ...asArray(product?.storage_options),
+    ...asArray(product?.features),
+    ...flattenFilterText(product?.specs),
+  ];
+
+  return normalizeSearchText(parts.filter(Boolean).join(' '));
+}
+
+function optionMatchesProductText(productText, option) {
+  const normalizedOption = normalizeSearchText(option);
+  if (!normalizedOption) return true;
+  if (productText.includes(normalizedOption)) return true;
+
+  const tokens = normalizedOption
+    .split(' ')
+    .map((token) => token.trim())
+    .filter((token) => token.length > 1);
+
+  if (!tokens.length) return false;
+
+  const importantTokens = tokens.filter((token) => !['gb', 'гб', 'mp', 'мп', 'до', 'і', 'та', 'з', 'без'].includes(token));
+  const requiredTokens = importantTokens.length ? importantTokens : tokens;
+  return requiredTokens.every((token) => productText.includes(token));
+}
+
+function matchesTextOptions(product, selectedValues) {
+  if (!selectedValues.length) return true;
+  const productText = buildProductSearchText(product);
+  return selectedValues.some((value) => optionMatchesProductText(productText, value));
+}
+
+function matchesAvailabilityFilter(product, selectedValues) {
+  if (!selectedValues.length) return true;
+
+  const stockQuantity = toNumber(product?.stock_quantity, 0);
+  const productText = buildProductSearchText(product);
+
+  return selectedValues.some((value) => {
+    const normalized = normalizeFilterValue(value);
+    if (normalized === 'in_stock') return stockQuantity > 0;
+    if (normalized === 'out_of_stock') return stockQuantity <= 0;
+    if (normalized === 'expected') return productText.includes('очікується') || productText.includes('expected');
+    if (normalized === 'preorder') return productText.includes('під замовлення') || productText.includes('preorder');
+    return optionMatchesProductText(productText, value);
+  });
+}
+
 function buildProductOrderBy(sortValue) {
   const sort = String(sortValue || '').trim().toLowerCase();
 
@@ -702,20 +1508,996 @@ function buildProductOrderBy(sortValue) {
 async function resolveUniqueOrderNumber() {
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const candidate = generateOrderNumber();
-    const existing = await prisma.order.findUnique({
-      where: { order_number: candidate },
-      select: { id: true },
-    });
-    if (!existing) return candidate;
+    const [existingOrder, existingPendingPayment] = await Promise.all([
+      prisma.order.findUnique({
+        where: { order_number: candidate },
+        select: { id: true },
+      }),
+      prisma.pendingPayment.findUnique({
+        where: { order_number: candidate },
+        select: { id: true },
+      }),
+    ]);
+    if (!existingOrder && !existingPendingPayment) return candidate;
   }
   return `ML-${Date.now()}`;
+}
+
+function normalizeIdempotencyKey(value) {
+  const key = String(value || '').trim();
+  if (!key || key.length < 12 || key.length > 160) return '';
+  return key.replace(/[^a-zA-Z0-9:_-]/g, '').slice(0, 160);
+}
+
+function buildIdempotentOrderNumber(idempotencyKey) {
+  const key = normalizeIdempotencyKey(idempotencyKey);
+  if (!key) return '';
+  const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 16).toUpperCase();
+  return `ML-${hash}`;
+}
+
+function stableJsonStringify(value) {
+  if (Array.isArray(value)) return `[${value.map((item) => stableJsonStringify(item)).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJsonStringify(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+function buildPaymentRequestHash(draft) {
+  const payload = {
+    customerEmail: draft.customerEmail,
+    customerPhone: draft.customerPhone,
+    deliveryMethodKey: draft.deliveryMethodKey,
+    discountAmount: draft.discountAmount,
+    items: serializeCartItems(draft.itemsData),
+    paymentMethodKey: draft.paymentMethodKey,
+    promoCode: draft.promoCode || '',
+    shippingData: draft.shippingData,
+    subtotal: draft.subtotal,
+    total: draft.total,
+  };
+
+  return crypto.createHash('sha256').update(stableJsonStringify(payload)).digest('hex');
+}
+
+function buildOrderCreateResponse(order, draft = {}) {
+  return jsonSafe({
+    id: order.id,
+    orderNumber: order.order_number,
+    status: order.status,
+    subtotal: draft.subtotal ?? order.subtotal_amount ?? 0,
+    discountAmount: draft.discountAmount ?? order.discount_amount ?? 0,
+    deliveryCost: draft.deliveryCost ?? order.delivery_cost ?? 0,
+    total: order.total_amount,
+    createdAt: order.created_at,
+  });
+}
+
+function createHttpError(message, statusCode = 400) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+async function recordPaymentLog({
+  tx = prisma,
+  orderId = null,
+  pendingPaymentId = null,
+  provider = null,
+  action,
+  status,
+  amount = null,
+  transactionId = null,
+  reason = null,
+  message = null,
+  metadata = null,
+}) {
+  if (!action || !status) return null;
+
+  return tx.paymentLog.create({
+    data: {
+      order_id: orderId,
+      pending_payment_id: pendingPaymentId,
+      provider: provider || null,
+      action: String(action).trim(),
+      status: String(status).trim(),
+      amount: amount == null ? null : roundCurrency(Math.max(0, toNumber(amount, 0))),
+      transaction_id: transactionId || null,
+      reason: reason || null,
+      message: message || null,
+      metadata: metadata || null,
+    },
+  });
+}
+
+function serializeCartItems(items) {
+  return (Array.isArray(items) ? items : []).map((item) => ({
+    productId: item?.productId == null ? null : String(item.productId),
+    variantSku: String(item?.variantSku || item?.sku || '').trim() || null,
+    quantity: Math.max(1, toNumber(item?.quantity, 1)),
+    price: roundCurrency(Math.max(0, toNumber(item?.price, 0))),
+    name: String(item?.name || 'Product').trim() || 'Product',
+    image: String(item?.image || '').trim() || null,
+    color: String(item?.color || '').trim() || null,
+    storage: String(item?.storage || '').trim() || null,
+  }));
+}
+
+function normalizeVariantOption(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[’']/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function getProductVariants(product) {
+  const variants = product?.specs?.variants;
+  return Array.isArray(variants) ? variants.filter((variant) => variant && typeof variant === 'object') : [];
+}
+
+function getVariantStockQuantity(variant, fallbackStock = 0) {
+  const stock = Number(variant?.stockQuantity ?? variant?.stock_quantity ?? variant?.stock);
+  if (Number.isFinite(stock)) return Math.max(0, Math.floor(stock));
+  return variant?.inStock === false || variant?.isActive === false ? 0 : Math.max(0, Math.floor(toNumber(fallbackStock, 0)));
+}
+
+function isVariantOrderable(variant, fallbackStock = 0) {
+  if (!variant) return Math.max(0, Math.floor(toNumber(fallbackStock, 0))) > 0;
+  if (variant.inStock === false || variant.isActive === false) return false;
+  return getVariantStockQuantity(variant, fallbackStock) > 0;
+}
+
+function findProductVariant(product, item) {
+  const variants = getProductVariants(product);
+  if (!variants.length) return null;
+
+  const variantSku = normalizeVariantOption(item?.variantSku);
+  const color = normalizeVariantOption(item?.color);
+  const storage = normalizeVariantOption(item?.storage);
+
+  if (variantSku) {
+    const bySku = variants.find((variant) => normalizeVariantOption(variant?.sku) === variantSku);
+    if (bySku) return bySku;
+    if (!color && !storage) return null;
+  }
+
+  const exact = (color || storage)
+    ? variants.find((variant) => {
+      const colorMatches = color ? normalizeVariantOption(variant?.color) === color : true;
+      const storageMatches = storage ? normalizeVariantOption(variant?.storage) === storage : true;
+      return colorMatches && storageMatches;
+    })
+    : null;
+
+  if (exact) return exact;
+  if (color) return variants.find((variant) => normalizeVariantOption(variant?.color) === color) || null;
+  if (storage) return variants.find((variant) => normalizeVariantOption(variant?.storage) === storage) || null;
+  return variants[0] || null;
+}
+
+function buildResolvedCartItem(product, item) {
+  const productStock = Math.max(0, Math.floor(toNumber(product?.stock_quantity, 0)));
+  const variant = findProductVariant(product, item);
+  const hasVariants = getProductVariants(product).length > 0;
+  const stockQuantity = variant ? getVariantStockQuantity(variant, productStock) : productStock;
+  const quantity = Math.max(1, Math.floor(toNumber(item?.quantity, 1)));
+
+  if (!product?.is_active) {
+    throw createHttpError(`Товар "${product?.name || item?.name || item?.productId}" зараз недоступний`, 409);
+  }
+
+  if (hasVariants && !variant) {
+    throw createHttpError(`Оберіть доступний варіант товару "${product.name}"`, 409);
+  }
+
+  if (variant && !isVariantOrderable(variant, productStock)) {
+    throw createHttpError(`Варіант "${variant.name || product.name}" зараз немає в наявності`, 409);
+  }
+
+  if (stockQuantity < quantity) {
+    throw createHttpError(`Недостатньо товару "${variant?.name || product.name}" на складі. Доступно: ${stockQuantity}`, 409);
+  }
+
+  const unitPrice = roundCurrency(Math.max(0, toNumber(variant?.price ?? product.price, 0)));
+  if (unitPrice <= 0) {
+    throw createHttpError(`Для товару "${product.name}" не задана коректна ціна`, 409);
+  }
+
+  const images = Array.isArray(variant?.images) ? variant.images.filter(Boolean) : [];
+  const productImages = Array.isArray(product?.images) ? product.images.filter(Boolean) : [];
+
+  return {
+    productId: String(product.id),
+    variantSku: variant?.sku ? String(variant.sku) : item?.variantSku || null,
+    quantity,
+    price: unitPrice,
+    name: String(variant?.name || product.name || 'Product').trim() || 'Product',
+    image: String(variant?.image || images[0] || product.image_url || productImages[0] || '').trim() || null,
+    color: String(variant?.color || item?.color || '').trim() || null,
+    storage: String(variant?.storage || item?.storage || '').trim() || null,
+  };
+}
+
+async function resolveCartItemsFromDatabase(items, tx = prisma) {
+  const inputItems = serializeCartItems(items);
+  if (inputItems.length === 0) throw createHttpError('Cart is empty');
+
+  const parsedProductIds = inputItems.map((item) => parseProductId(item.productId));
+  if (parsedProductIds.some((productId) => !productId)) {
+    throw createHttpError('Кошик містить товар без коректного ID', 400);
+  }
+  const productIds = Array.from(new Set(parsedProductIds));
+
+  const products = await tx.product.findMany({
+    where: { id: { in: productIds } },
+  });
+  const productMap = new Map(products.map((product) => [String(product.id), product]));
+  const mergedItems = new Map();
+
+  inputItems.forEach((item) => {
+    const productId = parseProductId(item.productId);
+    const product = productId ? productMap.get(String(productId)) : null;
+    if (!product) {
+      throw createHttpError(`Товар із ID ${item.productId || 'невідомо'} не знайдено`, 404);
+    }
+
+    const resolved = buildResolvedCartItem(product, item);
+    const key = [resolved.productId, resolved.variantSku || '-', normalizeVariantOption(resolved.color), normalizeVariantOption(resolved.storage)].join('__');
+    const existing = mergedItems.get(key);
+    if (existing) {
+      existing.quantity += resolved.quantity;
+    } else {
+      mergedItems.set(key, resolved);
+    }
+  });
+
+  const resolvedItems = Array.from(mergedItems.values());
+
+  resolvedItems.forEach((item) => {
+    const product = productMap.get(String(item.productId));
+    buildResolvedCartItem(product, item);
+  });
+
+  return resolvedItems;
+}
+
+async function decrementProductStockForItem(tx, item) {
+  const productId = parseProductId(item.productId);
+  if (!productId) throw createHttpError('Некоректний товар у замовленні', 400);
+
+  const quantity = Math.max(1, Math.floor(toNumber(item.quantity, 1)));
+  const stockUpdate = await tx.product.updateMany({
+    where: {
+      id: productId,
+      is_active: true,
+      stock_quantity: { gte: quantity },
+    },
+    data: {
+      stock_quantity: { decrement: quantity },
+      updated_at: new Date(),
+    },
+  });
+
+  if (stockUpdate.count !== 1) {
+    throw createHttpError(`Товар "${item.name}" закінчився або його недостатньо на складі`, 409);
+  }
+
+  if (!item.variantSku && !item.color && !item.storage) return;
+
+  const product = await tx.product.findUnique({
+    where: { id: productId },
+    select: { id: true, name: true, specs: true, stock_quantity: true },
+  });
+  const variants = getProductVariants(product);
+  if (!variants.length) return;
+
+  const variantSku = normalizeVariantOption(item.variantSku);
+  const color = normalizeVariantOption(item.color);
+  const storage = normalizeVariantOption(item.storage);
+  const variantIndex = variants.findIndex((variant) => {
+    if (variantSku && normalizeVariantOption(variant?.sku) !== variantSku) return false;
+    if (color && normalizeVariantOption(variant?.color) !== color) return false;
+    if (storage && normalizeVariantOption(variant?.storage) !== storage) return false;
+    return variantSku || color || storage;
+  });
+  if (variantIndex < 0) return;
+
+  const currentVariant = variants[variantIndex];
+  const currentStock = getVariantStockQuantity(currentVariant, 0);
+  if (currentStock < quantity) {
+    throw createHttpError(`Варіант "${currentVariant.name || product.name}" закінчився або його недостатньо на складі`, 409);
+  }
+
+  const nextVariants = variants.map((variant, index) => {
+    if (index !== variantIndex) return variant;
+    const nextStock = Math.max(0, currentStock - quantity);
+    return {
+      ...variant,
+      stockQuantity: nextStock,
+      inStock: nextStock > 0,
+    };
+  });
+
+  await tx.product.update({
+    where: { id: productId },
+    data: {
+      specs: {
+        ...(product.specs && typeof product.specs === 'object' ? product.specs : {}),
+        variants: nextVariants,
+      },
+      updated_at: new Date(),
+    },
+  });
+}
+
+async function restoreProductStockForOrder(tx, orderId) {
+  const orderItems = await tx.orderItem.findMany({
+    where: { order_id: orderId },
+    select: {
+      product_id: true,
+      quantity: true,
+      product_name: true,
+      selected_color: true,
+      selected_storage: true,
+    },
+  });
+
+  for (const item of orderItems) {
+    if (!item.product_id) continue;
+
+    const quantity = Math.max(1, Math.floor(toNumber(item.quantity, 1)));
+    await tx.product.updateMany({
+      where: { id: item.product_id },
+      data: {
+        stock_quantity: { increment: quantity },
+        updated_at: new Date(),
+      },
+    });
+
+    if (!item.selected_color && !item.selected_storage) continue;
+
+    const product = await tx.product.findUnique({
+      where: { id: item.product_id },
+      select: { specs: true },
+    });
+    const variants = getProductVariants(product);
+    if (!variants.length) continue;
+
+    const color = normalizeVariantOption(item.selected_color);
+    const storage = normalizeVariantOption(item.selected_storage);
+    const variantIndex = variants.findIndex((variant) => {
+      if (color && normalizeVariantOption(variant?.color) !== color) return false;
+      if (storage && normalizeVariantOption(variant?.storage) !== storage) return false;
+      return color || storage;
+    });
+    if (variantIndex < 0) continue;
+
+    const nextVariants = variants.map((variant, index) => {
+      if (index !== variantIndex) return variant;
+      const currentStock = getVariantStockQuantity(variant, 0);
+      const nextStock = currentStock + quantity;
+      return {
+        ...variant,
+        stockQuantity: nextStock,
+        inStock: nextStock > 0,
+      };
+    });
+
+    await tx.product.update({
+      where: { id: item.product_id },
+      data: {
+        specs: {
+          ...(product?.specs && typeof product.specs === 'object' ? product.specs : {}),
+          variants: nextVariants,
+        },
+        updated_at: new Date(),
+      },
+    });
+  }
+}
+
+async function validateDraftStockForFulfillment(draft, tx = prisma) {
+  const inputItems = Array.isArray(draft?.itemsData) ? draft.itemsData : [];
+  if (!inputItems.length) throw createHttpError('Cart is empty');
+
+  const parsedProductIds = inputItems.map((item) => parseProductId(item.productId));
+  if (parsedProductIds.some((productId) => !productId)) {
+    throw createHttpError('Замовлення містить товар без коректного ID', 400);
+  }
+
+  const products = await tx.product.findMany({
+    where: { id: { in: Array.from(new Set(parsedProductIds)) } },
+  });
+  const productMap = new Map(products.map((product) => [String(product.id), product]));
+
+  inputItems.forEach((item) => {
+    const product = productMap.get(String(parseProductId(item.productId)));
+    if (!product) throw createHttpError(`Товар із ID ${item.productId || 'невідомо'} не знайдено`, 404);
+    buildResolvedCartItem(product, item);
+  });
+}
+
+async function refundPendingPaymentWithoutOrder(pendingPayment, { reason = '' } = {}) {
+  if (!pendingPayment) return null;
+
+  const normalizedReason = String(reason || 'Оплату отримано, але товару недостатньо на складі').trim();
+  const providerService = createPaymentProviderService(ONLINE_PAYMENT_PROVIDER);
+  const providerResult = await providerService.refundCapturedPayment({
+    orderNumber: pendingPayment.order_number,
+    transactionId: pendingPayment.transaction_id,
+    amount: pendingPayment.total_amount,
+    reason: normalizedReason,
+  });
+
+  if (!providerResult?.ok) {
+    throw createHttpError('Не вдалося автоматично запустити повернення коштів', 502);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const updatedPending = await tx.pendingPayment.update({
+      where: { id: pendingPayment.id },
+      data: {
+        provider: normalizePaymentProvider(providerResult.provider || ONLINE_PAYMENT_PROVIDER),
+        transaction_id: providerResult.transactionId || pendingPayment.transaction_id || null,
+        provider_status: providerResult.providerStatus || null,
+        payment_status: normalizePaymentStatus(providerResult.paymentStatus, PAYMENT_STATUS.REFUND_PENDING),
+        status: PAYMENT_STATUS.REFUND_PENDING,
+        refund_amount: roundCurrency(Math.max(0, toNumber(providerResult.amount, pendingPayment.total_amount))),
+        refund_status: normalizeRefundStatus(providerResult.refundStatus, REFUND_STATUS.PENDING),
+        refund_reason: normalizedReason,
+        refunded_at: normalizeRefundStatus(providerResult.refundStatus) === REFUND_STATUS.SUCCEEDED ? new Date(providerResult.processedAt || Date.now()) : null,
+      },
+    });
+
+    await recordPaymentLog({
+      tx,
+      pendingPaymentId: updatedPending.id,
+      provider: normalizePaymentProvider(providerResult.provider || ONLINE_PAYMENT_PROVIDER),
+      action: 'auto_refund_without_order',
+      status: providerResult.providerStatus || providerResult.paymentStatus || PAYMENT_STATUS.REFUND_PENDING,
+      amount: updatedPending.refund_amount,
+      transactionId: updatedPending.transaction_id,
+      reason: normalizedReason,
+      message: 'Автоматично запущено повернення коштів, бо після оплати товару недостатньо на складі',
+      metadata: providerResult.raw || null,
+    });
+
+    return updatedPending;
+  });
+}
+
+function serializeShippingData(shipping) {
+  return {
+    city: String(shipping?.city || '').trim(),
+    branch: String(shipping?.branch || '').trim(),
+    cityRef: String(shipping?.cityRef || '').trim(),
+    warehouseRef: String(shipping?.warehouseRef || '').trim(),
+    street: String(shipping?.street || '').trim(),
+    house: String(shipping?.house || '').trim(),
+    apt: String(shipping?.apt || '').trim(),
+  };
+}
+
+async function resolveSafeUserId(userId, tx = prisma) {
+  if (!userId) return null;
+
+  const user = await tx.user.findUnique({
+    where: { id: String(userId) },
+    select: { id: true },
+  });
+
+  return user?.id || null;
+}
+
+async function buildOrderDraftFromPayload(payload, { orderNumber = null, tx = prisma } = {}) {
+  const {
+    userId = null,
+    customerName,
+    customerEmail,
+    customerPhone,
+    paymentMethod,
+    paymentMethodKey,
+    deliveryMethod,
+    deliveryMethodKey,
+    shipping,
+    items,
+    promoCode,
+    idempotencyKey,
+  } = payload || {};
+
+  const itemsData = await resolveCartItemsFromDatabase(items, tx);
+
+  const customerNameValue = String(customerName || '').trim();
+  const normalizedEmail = normalizeEmail(customerEmail);
+  const normalizedPhone = normalizePhone(customerPhone);
+
+  if (!customerNameValue || !normalizedEmail) {
+    throw createHttpError('customerName and customerEmail are required');
+  }
+
+  if (!normalizedPhone) {
+    throw createHttpError('Valid phone is required');
+  }
+
+  const shippingData = serializeShippingData(shipping);
+  const normalizedDeliveryMethod = normalizeDeliveryMethodKey(deliveryMethodKey || deliveryMethod);
+  const hasNpRefs = Boolean(shippingData.cityRef || shippingData.warehouseRef);
+
+  if (isNovaPoshtaMethod(deliveryMethod) || hasNpRefs) {
+    if (!shippingData.cityRef || !shippingData.warehouseRef || !shippingData.city || !shippingData.branch) {
+      throw createHttpError('Nova Poshta delivery requires city and warehouse selection');
+    }
+  }
+
+  if (normalizedDeliveryMethod === 'pickup' && (!shippingData.city || !shippingData.branch)) {
+    throw createHttpError('Pickup requires store selection');
+  }
+
+  if (normalizedDeliveryMethod === 'courier' && (!shippingData.city || !shippingData.street || !shippingData.house)) {
+    throw createHttpError('Courier delivery requires city, street and house');
+  }
+
+  const itemsCount = itemsData.reduce((sum, item) => sum + item.quantity, 0);
+  const idempotentOrderNumber = buildIdempotentOrderNumber(idempotencyKey);
+  const resolvedOrderNumber = orderNumber || idempotentOrderNumber || await resolveUniqueOrderNumber();
+  const promo = await resolvePromoConfig(promoCode);
+  const subtotal = calculateCartSubtotal(itemsData);
+  const discountAmount = promo.valid ? calculateDiscountAmount(subtotal, promo.discountPercent) : 0;
+  const deliveryCost = getDeliveryCost(normalizedDeliveryMethod, subtotal);
+  const total = roundCurrency(subtotal - discountAmount + deliveryCost);
+  const normalizedPaymentMethodKey = normalizePaymentMethodKey(paymentMethodKey || paymentMethod);
+  const paymentProvider = isOnlinePaymentMethod(normalizedPaymentMethodKey) ? ONLINE_PAYMENT_PROVIDER : PAYMENT_PROVIDER.OFFLINE;
+
+  return {
+    orderNumber: resolvedOrderNumber,
+    safeUserId: await resolveSafeUserId(userId, tx),
+    customerName: customerNameValue,
+    customerEmail: normalizedEmail,
+    customerPhone: normalizedPhone,
+    paymentMethod: paymentMethod || paymentMethodKey || null,
+    paymentMethodKey: normalizedPaymentMethodKey,
+    paymentProvider,
+    transactionId: null,
+    paymentStatus: PAYMENT_STATUS.PENDING,
+    paidAt: null,
+    refundedAt: null,
+    refundAmount: 0,
+    refundStatus: REFUND_STATUS.NONE,
+    refundReason: null,
+    deliveryMethod: deliveryMethod || deliveryMethodKey || normalizedDeliveryMethod,
+    deliveryMethodKey: normalizedDeliveryMethod,
+    shippingData,
+    itemsData,
+    promoCode: promo.valid ? promo.code : '',
+    subtotal,
+    discountAmount,
+    deliveryCost,
+    total,
+    itemsCount,
+  };
+}
+
+async function persistOrderFromDraft(draft, { tx = prisma, status = ORDER_STATUS_PENDING, decrementStock = true } = {}) {
+  if (decrementStock) {
+    for (const item of draft.itemsData) {
+      await decrementProductStockForItem(tx, item);
+    }
+  }
+
+  const createdOrder = await tx.order.create({
+    data: {
+      order_number: draft.orderNumber,
+      user_id: draft.safeUserId,
+      customer_name: draft.customerName || null,
+      customer_email: draft.customerEmail || null,
+      customer_phone: draft.customerPhone || null,
+      payment_method: draft.paymentMethod || draft.paymentMethodKey || null,
+      payment_provider: normalizePaymentProvider(draft.paymentProvider),
+      transaction_id: draft.transactionId || null,
+      payment_status: normalizePaymentStatus(draft.paymentStatus, PAYMENT_STATUS.PENDING),
+      paid_at: draft.paidAt || null,
+      refunded_at: draft.refundedAt || null,
+      refund_amount: roundCurrency(Math.max(0, toNumber(draft.refundAmount, 0))),
+      refund_status: normalizeRefundStatus(draft.refundStatus, REFUND_STATUS.NONE),
+      refund_reason: draft.refundReason || null,
+      delivery_method: draft.deliveryMethod || draft.deliveryMethodKey || null,
+      shipping_city: draft.shippingData?.city || null,
+      shipping_branch: draft.shippingData?.branch || null,
+      shipping_city_ref: draft.shippingData?.cityRef || null,
+      shipping_warehouse_ref: draft.shippingData?.warehouseRef || null,
+      shipping_street: draft.shippingData?.street || null,
+      shipping_house: draft.shippingData?.house || null,
+      shipping_apt: draft.shippingData?.apt || null,
+      status,
+      total_amount: draft.total,
+      items_count: draft.itemsCount,
+    },
+  });
+
+  if (draft.itemsData.length > 0) {
+    await tx.orderItem.createMany({
+      data: draft.itemsData.map((item) => ({
+        order_id: createdOrder.id,
+        product_id: item.productId ? parseProductId(item.productId) : null,
+        quantity: item.quantity,
+        price: item.price,
+        product_name: item.name || 'Product',
+        product_image: item.image || null,
+        selected_color: item.color || null,
+        selected_storage: item.storage || null,
+      })),
+    });
+  }
+
+  return createdOrder;
+}
+
+function hydrateDraftFromPendingPayment(record) {
+  return {
+    orderNumber: record.order_number,
+    safeUserId: record.user_id || null,
+    customerName: record.customer_name || '',
+    customerEmail: record.customer_email || '',
+    customerPhone: record.customer_phone || '',
+    paymentMethod: record.payment_method || '',
+    paymentMethodKey: record.payment_method_key || '',
+    paymentProvider: record.provider || ONLINE_PAYMENT_PROVIDER,
+    transactionId: record.transaction_id || null,
+    paymentStatus: record.payment_status || PAYMENT_STATUS.PENDING,
+    paidAt: record.paid_at || null,
+    refundedAt: record.refunded_at || null,
+    refundAmount: toNumber(record.refund_amount, 0),
+    refundStatus: record.refund_status || REFUND_STATUS.NONE,
+    refundReason: record.refund_reason || null,
+    deliveryMethod: record.delivery_method || '',
+    deliveryMethodKey: record.delivery_method_key || '',
+    shippingData: record.shipping_data || {},
+    itemsData: Array.isArray(record.items_data) ? record.items_data : [],
+    promoCode: record.promo_code || '',
+    subtotal: toNumber(record.subtotal_amount, 0),
+    discountAmount: toNumber(record.discount_amount, 0),
+    deliveryCost: toNumber(record.delivery_cost, 0),
+    total: toNumber(record.total_amount, 0),
+    itemsCount: toNumber(record.items_count, 0),
+  };
+}
+
+const orderPaymentStateSelect = {
+  id: true,
+  order_number: true,
+  status: true,
+  payment_method: true,
+  payment_provider: true,
+  transaction_id: true,
+  payment_status: true,
+  paid_at: true,
+  refunded_at: true,
+  refund_amount: true,
+  refund_status: true,
+  refund_reason: true,
+  total_amount: true,
+  stock_restored_at: true,
+  customer_name: true,
+  customer_email: true,
+  customer_phone: true,
+  delivery_method: true,
+  shipping_city: true,
+  shipping_branch: true,
+};
+
+function buildCancellationReason(actorType, explicitReason = '') {
+  const normalizedReason = String(explicitReason || '').trim();
+  if (normalizedReason) return normalizedReason;
+  return actorType === 'admin' ? 'Скасовано адміністратором' : 'Скасовано клієнтом';
+}
+
+function resolveOrderPaymentProvider(order) {
+  if (order?.payment_provider) return normalizePaymentProvider(order.payment_provider);
+  if (order?.transaction_id) return ONLINE_PAYMENT_PROVIDER;
+  if ([PAYMENT_STATUS.AUTHORIZED, PAYMENT_STATUS.PAID, PAYMENT_STATUS.REFUND_PENDING, PAYMENT_STATUS.REFUNDED].includes(normalizePaymentStatus(order?.payment_status, ''))) {
+    return ONLINE_PAYMENT_PROVIDER;
+  }
+  return isOnlinePaymentMethod(order?.payment_method) ? ONLINE_PAYMENT_PROVIDER : PAYMENT_PROVIDER.OFFLINE;
+}
+
+function buildOrderPaymentUpdateFromProviderResult(order, providerResult, { actorType, reason }) {
+  const paymentProvider = providerResult?.provider || resolveOrderPaymentProvider(order);
+  const nextTransactionId = providerResult?.transactionId || order.transaction_id || null;
+  const normalizedReason = buildCancellationReason(actorType, reason);
+
+  if (providerResult?.action === 'void') {
+    return {
+      actionTaken: 'void',
+      customerMessage: 'Оплату скасовано. Списання коштів не відбулося.',
+      data: {
+        status: ORDER_STATUS_CANCELLED,
+        payment_provider: paymentProvider,
+        transaction_id: nextTransactionId,
+        payment_status: normalizePaymentStatus(providerResult.paymentStatus, PAYMENT_STATUS.VOIDED),
+        refund_status: normalizeRefundStatus(providerResult.refundStatus, REFUND_STATUS.NOT_REQUIRED),
+        refund_amount: 0,
+        refund_reason: normalizedReason,
+        refunded_at: null,
+        updated_at: new Date(),
+      },
+      providerStatus: providerResult?.providerStatus || null,
+    };
+  }
+
+  const refundStatus = normalizeRefundStatus(providerResult?.refundStatus, REFUND_STATUS.PENDING);
+  const refundedAt = refundStatus === REFUND_STATUS.SUCCEEDED
+    ? new Date(providerResult?.processedAt || Date.now())
+    : null;
+
+  return {
+    actionTaken: 'refund',
+    customerMessage: 'Повернення коштів буде на ту саму карту (1–5 банківських днів).',
+    data: {
+      status: refundStatus === REFUND_STATUS.SUCCEEDED ? ORDER_STATUS_REFUNDED : ORDER_STATUS_REFUND_PENDING,
+      payment_provider: paymentProvider,
+      transaction_id: nextTransactionId,
+      payment_status: normalizePaymentStatus(
+        providerResult?.paymentStatus,
+        refundStatus === REFUND_STATUS.SUCCEEDED ? PAYMENT_STATUS.REFUNDED : PAYMENT_STATUS.REFUND_PENDING,
+      ),
+      refund_status: refundStatus,
+      refund_amount: roundCurrency(Math.max(0, toNumber(providerResult?.amount, order?.total_amount))),
+      refund_reason: normalizedReason,
+      refunded_at: refundedAt,
+      updated_at: new Date(),
+    },
+    providerStatus: providerResult?.providerStatus || null,
+  };
+}
+
+async function applyOrderCancellationFlow(order, { actorType = 'user', reason = '' } = {}) {
+  const currentStatus = normalizeOrderStatusValue(order?.status);
+
+  if (currentStatus === ORDER_STATUS_DELIVERED || currentStatus === ORDER_STATUS_PICKUP_COMPLETED) {
+    throw createHttpError('Не можна скасувати вже завершене замовлення', 409);
+  }
+
+  if (currentStatus === ORDER_STATUS_REFUND_PENDING) {
+    return {
+      actionTaken: 'refund_pending',
+      customerMessage: 'Повернення коштів уже обробляється.',
+      updatedOrder: order,
+      providerStatus: null,
+    };
+  }
+
+  if (currentStatus === ORDER_STATUS_REFUNDED) {
+    return {
+      actionTaken: 'already_refunded',
+      customerMessage: 'Кошти вже повернено на карту клієнта.',
+      updatedOrder: order,
+      providerStatus: null,
+    };
+  }
+
+  const paymentProvider = resolveOrderPaymentProvider(order);
+  const paymentStatus = normalizePaymentStatus(order?.payment_status, PAYMENT_STATUS.PENDING);
+  const normalizedReason = buildCancellationReason(actorType, reason);
+  let providerResult = null;
+  let updatePayload = {
+    status: ORDER_STATUS_CANCELLED,
+    payment_provider: paymentProvider,
+    payment_status: paymentStatus,
+    refund_status: normalizeRefundStatus(order?.refund_status, REFUND_STATUS.NONE),
+    refund_amount: roundCurrency(Math.max(0, toNumber(order?.refund_amount, 0))),
+    refund_reason: normalizedReason,
+    refunded_at: order?.refunded_at || null,
+    updated_at: new Date(),
+  };
+  let actionTaken = 'cancel';
+  let customerMessage = 'Замовлення успішно скасовано.';
+  let providerStatus = null;
+  const shouldRestoreStock = !order?.stock_restored_at;
+
+  if (isOnlinePaymentProvider(paymentProvider) && shouldAttemptVoid(paymentStatus)) {
+    const providerService = createPaymentProviderService(paymentProvider);
+    providerResult = await providerService.cancelAuthorizedPayment({
+      orderNumber: order.order_number,
+      transactionId: order.transaction_id,
+      amount: order.total_amount,
+      reason: normalizedReason,
+    });
+
+    if (!providerResult?.ok) {
+      throw createHttpError('Не вдалося скасувати авторизацію платежу', 502);
+    }
+
+    const providerUpdate = buildOrderPaymentUpdateFromProviderResult(order, providerResult, { actorType, reason: normalizedReason });
+    updatePayload = providerUpdate.data;
+    actionTaken = providerUpdate.actionTaken;
+    customerMessage = providerUpdate.customerMessage;
+    providerStatus = providerUpdate.providerStatus;
+  } else if (isOnlinePaymentProvider(paymentProvider) && shouldAttemptRefund(paymentStatus)) {
+    const providerService = createPaymentProviderService(paymentProvider);
+    providerResult = await providerService.refundCapturedPayment({
+      orderNumber: order.order_number,
+      transactionId: order.transaction_id,
+      amount: order.total_amount,
+      reason: normalizedReason,
+    });
+
+    if (!providerResult?.ok) {
+      throw createHttpError('Не вдалося запустити повернення коштів', 502);
+    }
+
+    const providerUpdate = buildOrderPaymentUpdateFromProviderResult(order, providerResult, { actorType, reason: normalizedReason });
+    updatePayload = providerUpdate.data;
+    actionTaken = providerUpdate.actionTaken;
+    customerMessage = providerUpdate.customerMessage;
+    providerStatus = providerUpdate.providerStatus;
+  } else if (paymentStatus === PAYMENT_STATUS.REFUNDED || normalizeRefundStatus(order?.refund_status) === REFUND_STATUS.SUCCEEDED) {
+    updatePayload = {
+      ...updatePayload,
+      status: ORDER_STATUS_REFUNDED,
+      payment_status: PAYMENT_STATUS.REFUNDED,
+      refund_status: REFUND_STATUS.SUCCEEDED,
+      refund_amount: roundCurrency(Math.max(0, toNumber(order?.refund_amount, order?.total_amount))),
+      refunded_at: order?.refunded_at || new Date(),
+    };
+    actionTaken = 'already_refunded';
+    customerMessage = 'Кошти вже повернено на карту клієнта.';
+  } else if (isOnlinePaymentProvider(paymentProvider) && paymentStatus === PAYMENT_STATUS.PENDING) {
+    updatePayload = {
+      ...updatePayload,
+      payment_status: PAYMENT_STATUS.CANCELLED,
+    };
+    customerMessage = 'Оплату не завершено. Замовлення скасовано.';
+  }
+
+  const updatedOrder = await prisma.$transaction(async (tx) => {
+    const nextOrder = await tx.order.update({
+      where: { id: order.id },
+      data: {
+        ...updatePayload,
+        ...(shouldRestoreStock ? { stock_restored_at: new Date() } : {}),
+      },
+      select: orderPaymentStateSelect,
+    });
+
+    if (shouldRestoreStock) {
+      await restoreProductStockForOrder(tx, order.id);
+    }
+
+    await tx.pendingPayment.updateMany({
+      where: {
+        OR: [
+          { order_id: order.id },
+          { order_number: order.order_number },
+        ],
+      },
+      data: {
+        provider: normalizePaymentProvider(nextOrder.payment_provider),
+        transaction_id: nextOrder.transaction_id || null,
+        provider_status: providerStatus || undefined,
+        payment_status: normalizePaymentStatus(nextOrder.payment_status, PAYMENT_STATUS.PENDING),
+        status: normalizePaymentStatus(nextOrder.payment_status, PAYMENT_STATUS.PENDING),
+        paid_at: nextOrder.paid_at || null,
+        refunded_at: nextOrder.refunded_at || null,
+        refund_amount: roundCurrency(Math.max(0, toNumber(nextOrder.refund_amount, 0))),
+        refund_status: normalizeRefundStatus(nextOrder.refund_status, REFUND_STATUS.NONE),
+        refund_reason: nextOrder.refund_reason || null,
+        order_id: order.id,
+      },
+    });
+
+    await recordPaymentLog({
+      tx,
+      orderId: order.id,
+      provider: normalizePaymentProvider(nextOrder.payment_provider),
+      action: actionTaken,
+      status: providerStatus || normalizePaymentStatus(nextOrder.payment_status, PAYMENT_STATUS.PENDING),
+      amount: nextOrder.refund_amount ?? order.total_amount,
+      transactionId: nextOrder.transaction_id || null,
+      reason: normalizedReason,
+      message: customerMessage,
+      metadata: {
+        actorType,
+        previousStatus: order.status,
+        previousPaymentStatus: order.payment_status,
+        stockRestored: shouldRestoreStock,
+      },
+    });
+
+    return nextOrder;
+  });
+
+  const updatedStatus = normalizeOrderStatusValue(updatedOrder.status);
+  if (
+    isPickupOrder(updatedOrder)
+    && [ORDER_STATUS_CANCELLED, ORDER_STATUS_REFUND_PENDING, ORDER_STATUS_REFUNDED].includes(updatedStatus)
+  ) {
+    notifyPickupOrderEvent({
+      actionLabel: actorType === 'admin' ? 'Замовлення на самовивіз скасовано адміністратором' : 'Замовлення на самовивіз скасовано клієнтом',
+      orderNumber: updatedOrder.order_number,
+      pickupStore: updatedOrder.shipping_city,
+      pickupAddress: updatedOrder.shipping_branch,
+      customerName: updatedOrder.customer_name,
+      customerPhone: updatedOrder.customer_phone,
+      status: updatedOrder.status,
+      paymentStatus: updatedOrder.payment_status,
+      total: updatedOrder.total_amount,
+      isCritical: true,
+    }).catch(() => {});
+  }
+
+  return {
+    actionTaken,
+    customerMessage,
+    updatedOrder,
+    providerStatus,
+    providerResult,
+  };
+}
+
+function resolveLiqPayPaymentState(liqpayStatus) {
+  const status = String(liqpayStatus || '').trim().toLowerCase();
+
+  if (['success', 'sandbox', 'subscribed', 'wait_compensation'].includes(status)) {
+    return PAYMENT_STATE_SUCCEEDED;
+  }
+
+  if (['error', 'failure', 'reversed', 'unsubscribed', 'cancel', 'cancelled', 'canceled'].includes(status)) {
+    return status.includes('cancel') ? PAYMENT_STATE_CANCELLED : PAYMENT_STATE_FAILED;
+  }
+
+  return PAYMENT_STATE_PENDING;
+}
+
+function resolveLiqPayPaymentStatus(liqpayStatus) {
+  const status = String(liqpayStatus || '').trim().toLowerCase();
+
+  if (['hold_wait', 'wait_accept'].includes(status)) {
+    return PAYMENT_STATUS.AUTHORIZED;
+  }
+
+  if (['success', 'sandbox', 'subscribed', 'wait_compensation'].includes(status)) {
+    return PAYMENT_STATUS.PAID;
+  }
+
+  if (status === 'reversed') {
+    return PAYMENT_STATUS.REFUNDED;
+  }
+
+  if (['error', 'failure'].includes(status)) {
+    return PAYMENT_STATUS.FAILED;
+  }
+
+  if (['unsubscribed', 'cancel', 'cancelled', 'canceled'].includes(status)) {
+    return PAYMENT_STATUS.CANCELLED;
+  }
+
+  return PAYMENT_STATUS.PENDING;
+}
+
+function resolveLiqPayTransactionId(payload) {
+  return String(
+    payload?.transaction_id
+    || payload?.liqpay_order_id
+    || payload?.payment_id
+    || payload?.order_id
+    || '',
+  ).trim() || null;
+}
+
+function isWebhookAmountCompatible(receivedAmount, expectedAmount) {
+  const received = roundCurrency(toNumber(receivedAmount, NaN));
+  const expected = roundCurrency(toNumber(expectedAmount, NaN));
+
+  return Number.isFinite(received) && Number.isFinite(expected) && received > 0 && received <= expected;
 }
 
 async function authFromRequest(req) {
   const token = extractAuthToken(req);
   if (!token) return null;
 
-  const payload = verifyToken(token);
+  const payload = await verifyToken(token);
   if (!payload) return null;
 
   const user = await prisma.user.findUnique({
@@ -735,19 +2517,19 @@ async function requireAuth(req, res, next) {
   try {
     const auth = await authFromRequest(req);
     if (!auth) {
-      clearAuthCookie(res);
+      clearSessionCookies(res);
       return res.status(401).json({ error: 'Unauthorized' });
     }
     req.auth = auth;
     return next();
   } catch (error) {
-    clearAuthCookie(res);
+    clearSessionCookies(res);
     return res.status(401).json({ error: error?.message || 'Unauthorized' });
   }
 }
 
 function requireAdmin(req, res, next) {
-  if (!req.auth?.user?.isAdmin) return res.status(403).json({ error: 'Admin access required' });
+  if (req.auth?.profile?.is_admin !== true) return res.status(403).json({ error: 'Admin access required' });
   return next();
 }
 
@@ -807,14 +2589,14 @@ app.post('/api/auth/register', registerRateLimiter, async (req, res) => {
       include: { profile: true },
     });
 
-    const token = signToken({
+    const token = await signToken({
       sub: user.id,
       email: user.email,
       isAdmin: false,
       exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30,
     });
 
-    setAuthCookie(res, token);
+    setSessionCookies(res, token);
     return res.json(toAuthPayload(user));
   } catch (error) {
     console.error('[server] register error:', error);
@@ -839,14 +2621,14 @@ app.post('/api/auth/login', loginRateLimiter, async (req, res) => {
       return res.status(401).json({ error: 'Invalid phone or password' });
     }
 
-    const token = signToken({
+    const token = await signToken({
       sub: profile.user.id,
       email: profile.user.email,
       isAdmin: profile.user.is_admin === true,
       exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30,
     });
 
-    setAuthCookie(res, token);
+    setSessionCookies(res, token);
     return res.json(
       toAuthPayload({
         ...profile.user,
@@ -993,28 +2775,34 @@ app.post('/api/auth/reset-password', async (req, res) => {
   }
 });
 
-app.post('/api/promotions/validate', (req, res) => {
+app.post('/api/promotions/validate', async (req, res) => {
+  try {
   const code = String(req.body?.code || '').trim();
-  const promo = resolvePromoConfig(code);
+  const promo = await resolvePromoConfig(code);
 
   if (!promo.valid) {
-    return res.status(400).json({ error: 'Промокод недійсний або неактивний' });
+    return res.status(400).json({ error: 'РџСЂРѕРјРѕРєРѕРґ РЅРµРґС–Р№СЃРЅРёР№ Р°Р±Рѕ РЅРµР°РєС‚РёРІРЅРёР№' });
   }
 
   return res.json({
     code: promo.code,
     discountPercent: promo.discountPercent,
   });
+  } catch (error) {
+    console.error('[server] validate promotion error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to validate promotion' });
+  }
 });
 
 app.get('/api/auth/me', requireAuth, (req, res) => {
+  ensureSessionCsrfCookie(req, res);
   return res.json({
     user: req.auth.user,
     profile: req.auth.profile,
   });
 });
 
-app.patch('/api/account/profile', requireAuth, async (req, res) => {
+app.patch('/api/account/profile', requireAuth, requireCsrf, async (req, res) => {
   try {
     const firstName = String(req.body?.firstName || '').trim();
     const lastName = String(req.body?.lastName || '').trim();
@@ -1093,19 +2881,18 @@ app.patch('/api/account/profile', requireAuth, async (req, res) => {
   }
 });
 
-app.post('/api/auth/logout', (_req, res) => {
-  clearAuthCookie(res);
+app.post('/api/auth/logout', requireCsrf, (_req, res) => {
+  clearSessionCookies(res);
   return res.json({ ok: true });
 });
 
 app.get('/api/products', async (req, res) => {
   try {
     const search = String(req.query.search || '').trim();
-    const category = String(req.query.category || '').trim().toLowerCase();
+    const category = String(req.query.category || '').trim();
     const sort = String(req.query.sort || 'new').trim().toLowerCase();
     const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
-    const pageSize = Math.min(48, Math.max(1, Math.floor(Number(req.query.pageSize) || 12)));
-    const categoryWhitelist = new Set(['smartphones', 'accessories']);
+    const pageSize = Math.min(12, Math.max(1, Math.floor(Number(req.query.pageSize) || 12)));
     const brands = getMultiQueryValues(req, 'brand');
     const model = getMultiQueryValues(req, 'model');
     const storage = getMultiQueryValues(req, 'storage');
@@ -1127,6 +2914,26 @@ app.get('/api/products', async (req, res) => {
     const compatibility = getMultiQueryValues(req, 'compatibility');
     const power = getMultiQueryValues(req, 'power');
     const connection = getMultiQueryValues(req, 'connection');
+    const availability = getMultiQueryValues(req, 'availability');
+    const deviceType = getMultiQueryValues(req, 'deviceType');
+    const series = getMultiQueryValues(req, 'series');
+    const screenSize = getMultiQueryValues(req, 'screenSize');
+    const memoryCardSupport = getMultiQueryValues(req, 'memoryCardSupport');
+    const memoryCardMax = getMultiQueryValues(req, 'memoryCardMax');
+    const charging = getMultiQueryValues(req, 'charging');
+    const chargingPower = getMultiQueryValues(req, 'chargingPower');
+    const mainCamera = getMultiQueryValues(req, 'mainCamera');
+    const frontCamera = getMultiQueryValues(req, 'frontCamera');
+    const simCount = getMultiQueryValues(req, 'simCount');
+    const simType = getMultiQueryValues(req, 'simType');
+    const network = getMultiQueryValues(req, 'network');
+    const wireless = getMultiQueryValues(req, 'wireless');
+    const connector = getMultiQueryValues(req, 'connector');
+    const biometrics = getMultiQueryValues(req, 'biometrics');
+    const bodyMaterial = getMultiQueryValues(req, 'bodyMaterial');
+    const packageFilter = getMultiQueryValues(req, 'package');
+    const warranty = getMultiQueryValues(req, 'warranty');
+    const features = getMultiQueryValues(req, 'features');
     const inStock = parseBooleanLike(req.query.inStock);
 
     const priceFromRaw = Number(req.query.priceFrom);
@@ -1154,17 +2961,47 @@ app.get('/api/products', async (req, res) => {
       compatibility,
       power,
       connection,
+      availability,
+      deviceType,
+      series,
+      screenSize,
+      memoryCardSupport,
+      memoryCardMax,
+      charging,
+      chargingPower,
+      mainCamera,
+      frontCamera,
+      simCount,
+      simType,
+      network,
+      wireless,
+      connector,
+      biometrics,
+      bodyMaterial,
+      packageFilter,
+      warranty,
+      features,
     ].some((list) => list.length > 0);
 
     const where = { is_active: true };
-    if (category && category !== 'all') {
-      if (!categoryWhitelist.has(category)) {
-        return res.json(jsonSafe({
-          products: [],
-          pagination: { total: 0, page, pageSize, totalPages: 1 },
-        }));
-      }
-      where.category = category;
+    const categoryAliases = category && category !== 'all' ? getCategoryAliasCandidates(category) : [];
+    if (categoryAliases.length === 1) {
+      where.category = {
+        equals: categoryAliases[0],
+        mode: 'insensitive',
+      };
+    } else if (categoryAliases.length > 1) {
+      where.AND = [
+        ...(where.AND || []),
+        {
+          OR: categoryAliases.map((categoryAlias) => ({
+            category: {
+              equals: categoryAlias,
+              mode: 'insensitive',
+            },
+          })),
+        },
+      ];
     }
     if (brands.length) where.brand = { in: brands };
     if (inStock === true) where.stock_quantity = { gt: 0 };
@@ -1176,11 +3013,16 @@ app.get('/api/products', async (req, res) => {
     }
 
     if (search) {
-      where.OR = [
-        { name: { contains: search, mode: 'insensitive' } },
-        { category: { contains: search, mode: 'insensitive' } },
-        { brand: { contains: search, mode: 'insensitive' } },
-        { description: { contains: search, mode: 'insensitive' } },
+      where.AND = [
+        ...(where.AND || []),
+        {
+          OR: [
+            { name: { contains: search, mode: 'insensitive' } },
+            { category: { contains: search, mode: 'insensitive' } },
+            { brand: { contains: search, mode: 'insensitive' } },
+            { description: { contains: search, mode: 'insensitive' } },
+          ],
+        },
       ];
     }
 
@@ -1206,13 +3048,7 @@ app.get('/api/products', async (req, res) => {
       }));
     }
 
-    const products = await prisma.product.findMany({
-      where,
-      orderBy: buildProductOrderBy(sort),
-    });
-
-    const filtered = products.filter((product) => {
-      if (category && category !== 'all' && String(product.category || '').toLowerCase() !== category) return false;
+    const matchesAdvancedFilters = (product) => {
       const meta = normalizeProductForAdvancedFilters(product);
 
       if (!hasIntersection(meta.model, model)) return false;
@@ -1235,12 +3071,60 @@ app.get('/api/products', async (req, res) => {
       if (!matchesBooleanFilter(meta.fastCharging, fastCharging)) return false;
       if (!matchesBooleanFilter(meta.fiveG, fiveG)) return false;
       if (!matchesBooleanFilter(meta.nfc, nfc)) return false;
+      if (!matchesAvailabilityFilter(product, availability)) return false;
+      if (!matchesTextOptions(product, deviceType)) return false;
+      if (!matchesTextOptions(product, series)) return false;
+      if (!matchesTextOptions(product, screenSize)) return false;
+      if (!matchesTextOptions(product, memoryCardSupport)) return false;
+      if (!matchesTextOptions(product, memoryCardMax)) return false;
+      if (!matchesTextOptions(product, charging)) return false;
+      if (!matchesTextOptions(product, chargingPower)) return false;
+      if (!matchesTextOptions(product, mainCamera)) return false;
+      if (!matchesTextOptions(product, frontCamera)) return false;
+      if (!matchesTextOptions(product, simCount)) return false;
+      if (!matchesTextOptions(product, simType)) return false;
+      if (!matchesTextOptions(product, network)) return false;
+      if (!matchesTextOptions(product, wireless)) return false;
+      if (!matchesTextOptions(product, connector)) return false;
+      if (!matchesTextOptions(product, biometrics)) return false;
+      if (!matchesTextOptions(product, bodyMaterial)) return false;
+      if (!matchesTextOptions(product, packageFilter)) return false;
+      if (!matchesTextOptions(product, warranty)) return false;
+      if (!matchesTextOptions(product, features)) return false;
 
       return true;
-    });
+    };
 
-    const total = filtered.length;
-    const paginated = filtered.slice((page - 1) * pageSize, page * pageSize);
+    const batchSize = 100;
+    const pageStart = (page - 1) * pageSize;
+    const pageEnd = pageStart + pageSize;
+    const paginated = [];
+    let total = 0;
+    let scanned = 0;
+
+    while (true) {
+      const batch = await prisma.product.findMany({
+        where,
+        orderBy: buildProductOrderBy(sort),
+        skip: scanned,
+        take: batchSize,
+      });
+
+      if (!batch.length) break;
+
+      batch.forEach((product) => {
+        if (!matchesAdvancedFilters(product)) return;
+
+        if (total >= pageStart && total < pageEnd) {
+          paginated.push(product);
+        }
+
+        total += 1;
+      });
+
+      scanned += batch.length;
+      if (batch.length < batchSize) break;
+    }
 
     return res.json(jsonSafe({
       products: paginated,
@@ -1254,6 +3138,166 @@ app.get('/api/products', async (req, res) => {
   } catch (error) {
     console.error('[server] products error:', error);
     return res.status(500).json({ error: error?.message || 'Failed to fetch products' });
+  }
+});
+
+app.get('/api/products/categories', async (_req, res) => {
+  try {
+    const categories = await prisma.product.findMany({
+      where: {
+        is_active: true,
+      },
+      select: {
+        category: true,
+      },
+      distinct: ['category'],
+    });
+
+    const normalizedCategories = normalizeCategoryCollection(
+      categories
+        .map((item) => item.category)
+        .filter(Boolean),
+    ).sort((a, b) => a.localeCompare(b, 'uk'));
+
+    return res.json({
+      categories: normalizedCategories,
+    });
+  } catch (error) {
+    console.error('[server] product categories error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch product categories' });
+  }
+});
+
+app.get('/api/stores', async (_req, res) => {
+  try {
+    await ensurePhysicalStoresSeeded();
+
+    const stores = await prisma.store.findMany({
+      where: { is_active: true },
+      orderBy: { name: 'asc' },
+    });
+
+    return res.json(jsonSafe({ stores }));
+  } catch (error) {
+    console.error('[server] stores error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch stores' });
+  }
+});
+
+app.get('/api/stores/:storeId/products', async (req, res) => {
+  try {
+    const storeId = normalizeStoreId(req.params.storeId);
+    const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+    const pageSize = Math.min(12, Math.max(1, Math.floor(Number(req.query.pageSize) || 12)));
+
+    if (!knownStoreIds.has(storeId)) {
+      return res.status(404).json({ error: 'Store not found' });
+    }
+
+    await ensurePhysicalStoresSeeded();
+
+    const where = {
+      store_id: storeId,
+      stock_quantity: { gt: 0 },
+      product: { is_active: true },
+    };
+
+    const [store, total, rows] = await Promise.all([
+      prisma.store.findUnique({ where: { id: storeId } }),
+      prisma.storeInventory.count({ where }),
+      prisma.storeInventory.findMany({
+        where,
+        include: { product: true },
+        orderBy: [{ updated_at: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+    ]);
+
+    const products = rows.map((row) => ({
+      ...row.product,
+      stock_quantity: row.stock_quantity,
+      store_stock_quantity: row.stock_quantity,
+      store_id: row.store_id,
+    }));
+
+    return res.json(jsonSafe({
+      store,
+      products,
+      pagination: {
+        total,
+        page,
+        pageSize,
+        totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      },
+    }));
+  } catch (error) {
+    console.error('[server] store products error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch store products' });
+  }
+});
+
+app.post('/api/integrations/1c/inventory', requireOneCApi, async (req, res) => {
+  try {
+    await ensurePhysicalStoresSeeded();
+    const result = await syncInventoryFromOneC(req.body?.items || req.body?.inventory || []);
+    return res.json(jsonSafe({ ok: true, ...result }));
+  } catch (error) {
+    console.error('[1c] inventory sync error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to sync inventory from 1C' });
+  }
+});
+
+app.use('/api/1c/exchange', createCommerceMlRouter({ prisma, logger: console }));
+
+app.get('/api/integrations/1c/orders', requireOneCApi, async (req, res) => {
+  try {
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit) || 50)));
+    const orders = await prisma.order.findMany({
+      where: {
+        exported_to_1c_at: null,
+        status: { not: ORDER_STATUS_CANCELLED },
+      },
+      include: { items: true },
+      orderBy: { created_at: 'asc' },
+      take: limit,
+    });
+
+    return res.json(jsonSafe({ orders }));
+  } catch (error) {
+    console.error('[1c] order export error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to export orders to 1C' });
+  }
+});
+
+app.post('/api/integrations/1c/orders/:orderNumber/ack', requireOneCApi, async (req, res) => {
+  try {
+    const orderNumber = String(req.params.orderNumber || '').trim();
+    const externalId = String(req.body?.externalId || req.body?.external_1c_id || '').trim() || null;
+    if (!orderNumber) return res.status(400).json({ error: 'Order number is required' });
+
+    const order = await prisma.order.update({
+      where: { order_number: orderNumber },
+      data: {
+        exported_to_1c_at: new Date(),
+        external_1c_id: externalId,
+      },
+    });
+
+    return res.json(jsonSafe({ ok: true, order }));
+  } catch (error) {
+    console.error('[1c] order ack error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to acknowledge 1C order export' });
+  }
+});
+
+app.get('/api/site-settings', async (_req, res) => {
+  try {
+    const homePage = await getHomePageSettings();
+    return res.json({ homePage });
+  } catch (error) {
+    console.error('[server] public site settings error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch site settings' });
   }
 });
 
@@ -1296,7 +3340,7 @@ app.get('/api/favorites', requireAuth, async (req, res) => {
   }
 });
 
-app.post('/api/favorites', requireAuth, async (req, res) => {
+app.post('/api/favorites', requireAuth, requireCsrf, async (req, res) => {
   try {
     const productId = parseProductId(req.body?.productId);
     if (!productId) return res.status(400).json({ error: 'Valid productId is required' });
@@ -1331,7 +3375,7 @@ app.post('/api/favorites', requireAuth, async (req, res) => {
   }
 });
 
-app.delete('/api/favorites/:productId', requireAuth, async (req, res) => {
+app.delete('/api/favorites/:productId', requireAuth, requireCsrf, async (req, res) => {
   try {
     const productId = parseProductId(req.params.productId);
     if (!productId) return res.status(400).json({ error: 'Valid productId is required' });
@@ -1350,118 +3394,58 @@ app.delete('/api/favorites/:productId', requireAuth, async (req, res) => {
   }
 });
 
-app.post('/api/orders/create', async (req, res) => {
+app.post('/api/orders/create', orderRateLimiter, async (req, res) => {
   try {
-    const {
-      userId = null,
-      customerName,
-      customerEmail,
-      customerPhone,
-      paymentMethod,
-      paymentMethodKey,
-      deliveryMethod,
-      deliveryMethodKey,
-      shipping,
-      items,
-      promoCode,
-    } = req.body || {};
-
-    const safeItems = Array.isArray(items) ? items : [];
-    if (safeItems.length === 0) return res.status(400).json({ error: 'Cart is empty' });
-
-    const normalizedEmail = normalizeEmail(customerEmail);
-    if (!customerName || !normalizedEmail) {
-      return res.status(400).json({ error: 'customerName and customerEmail are required' });
-    }
-
-    const shippingCity = String(shipping?.city || '').trim();
-    const shippingBranch = String(shipping?.branch || '').trim();
-    const shippingCityRef = String(shipping?.cityRef || '').trim();
-    const shippingWarehouseRef = String(shipping?.warehouseRef || '').trim();
-
-    const hasNpRefs = Boolean(shippingCityRef || shippingWarehouseRef);
-    if (isNovaPoshtaMethod(deliveryMethod) || hasNpRefs) {
-      if (!shippingCityRef || !shippingWarehouseRef || !shippingCity || !shippingBranch) {
-        return res.status(400).json({ error: 'Nova Poshta delivery requires city and warehouse selection' });
+    const idempotentOrderNumber = buildIdempotentOrderNumber(req.body?.idempotencyKey);
+    if (idempotentOrderNumber) {
+      const existingOrder = await prisma.order.findUnique({
+        where: { order_number: idempotentOrderNumber },
+      });
+      if (existingOrder) {
+        return res.json(buildOrderCreateResponse(existingOrder));
       }
     }
 
-    const itemsCount = safeItems.reduce((sum, item) => sum + Math.max(1, toNumber(item.quantity, 1)), 0);
-    const orderNumber = await resolveUniqueOrderNumber();
-    const normalizedDeliveryMethod = normalizeDeliveryMethodKey(deliveryMethodKey || deliveryMethod);
-    const promo = resolvePromoConfig(promoCode);
-    const subtotal = calculateCartSubtotal(safeItems);
-    const discountAmount = promo.valid ? calculateDiscountAmount(subtotal, promo.discountPercent) : 0;
-    const deliveryCost = getDeliveryCost(normalizedDeliveryMethod, subtotal);
-    const total = roundCurrency(subtotal - discountAmount + deliveryCost);
+    const draft = await buildOrderDraftFromPayload(req.body || {});
+    if (isOnlinePaymentMethod(draft.paymentMethodKey)) {
+      return res.status(400).json({ error: 'Online payment orders are created only after successful payment confirmation' });
+    }
 
     const createdOrder = await prisma.$transaction(async (tx) => {
-      let safeUserId = null;
-      if (userId) {
-        const user = await tx.user.findUnique({
-          where: { id: String(userId) },
-          select: { id: true },
-        });
-        safeUserId = user?.id || null;
-      }
-
-      const order = await tx.order.create({
-        data: {
-          order_number: orderNumber,
-          user_id: safeUserId,
-          customer_name: customerName || null,
-          customer_email: normalizedEmail || null,
-          customer_phone: customerPhone || null,
-          payment_method: paymentMethod || paymentMethodKey || null,
-          delivery_method: deliveryMethod || deliveryMethodKey || normalizedDeliveryMethod,
-          shipping_city: shippingCity || null,
-          shipping_branch: shippingBranch || null,
-          shipping_city_ref: shippingCityRef || null,
-          shipping_warehouse_ref: shippingWarehouseRef || null,
-          shipping_street: shipping?.street || null,
-          shipping_house: shipping?.house || null,
-          shipping_apt: shipping?.apt || null,
-          status: ORDER_STATUS_PROCESSING,
-          total_amount: total,
-          items_count: itemsCount,
+      const order = await persistOrderFromDraft(draft, { tx });
+      await recordPaymentLog({
+        tx,
+        orderId: order.id,
+        provider: PAYMENT_PROVIDER.OFFLINE,
+        action: 'create_order',
+        status: PAYMENT_STATUS.PENDING,
+        amount: order.total_amount,
+        message: 'Створено замовлення з оплатою при отриманні або безготівково',
+        metadata: {
+          orderNumber: order.order_number,
+          deliveryMethod: draft.deliveryMethodKey,
         },
       });
-
-      const orderItems = safeItems.map((item) => ({
-        order_id: order.id,
-        product_id: Number.isFinite(Number(item.productId)) ? BigInt(Number(item.productId)) : null,
-        quantity: Math.max(1, toNumber(item.quantity, 1)),
-        price: toNumber(item.price, 0),
-        product_name: item.name || 'Product',
-        product_image: item.image || null,
-        selected_color: item.color || null,
-        selected_storage: item.storage || null,
-      }));
-
-      if (orderItems.length > 0) {
-        await tx.orderItem.createMany({
-          data: orderItems,
-        });
-      }
-
       return order;
     });
 
-    return res.json(
-      jsonSafe({
-        id: createdOrder.id,
+    if (draft.deliveryMethodKey === 'pickup') {
+      notifyPickupOrderEvent({
+        actionLabel: '\u041d\u043e\u0432\u0435 \u0437\u0430\u043c\u043e\u0432\u043b\u0435\u043d\u043d\u044f \u043d\u0430 \u0441\u0430\u043c\u043e\u0432\u0438\u0432\u0456\u0437',
         orderNumber: createdOrder.order_number,
-        status: createdOrder.status,
-        subtotal,
-        discountAmount,
-        deliveryCost,
+        pickupStore: draft.shippingData.city,
+        pickupAddress: draft.shippingData.branch,
+        customerName: draft.customerName,
+        customerPhone: draft.customerPhone,
+        status: ORDER_STATUS_PENDING,
+        paymentStatus: createdOrder.payment_status,
         total: createdOrder.total_amount,
-        createdAt: createdOrder.created_at,
-      }),
-    );
+      }).catch(() => {});
+    }
+    return res.json(buildOrderCreateResponse(createdOrder, draft));
   } catch (error) {
     console.error('[server] create order error:', error);
-    return res.status(500).json({ error: error?.message || 'Failed to create order' });
+    return res.status(error?.statusCode || 500).json({ error: error?.message || 'Failed to create order' });
   }
 });
 
@@ -1503,6 +3487,134 @@ app.get('/api/orders/my', requireAuth, async (req, res) => {
   }
 });
 
+app.get('/api/orders/status/:orderNumber', async (req, res) => {
+  try {
+    const orderNumber = String(req.params.orderNumber || '').trim();
+    if (!orderNumber) {
+      return res.status(400).json({ error: 'Order number is required' });
+    }
+
+    const order = await prisma.order.findFirst({
+      where: { order_number: orderNumber },
+      select: {
+        order_number: true,
+        status: true,
+        payment_status: true,
+        refund_status: true,
+        payment_method: true,
+        delivery_method: true,
+        created_at: true,
+      },
+    });
+
+    if (order) {
+      return res.json(jsonSafe({
+        kind: 'order',
+        orderCreated: true,
+        paymentState: normalizePaymentStatus(order.payment_status, PAYMENT_STATUS.PAID),
+        orderNumber: order.order_number,
+        status: normalizeOrderStatusValue(order.status),
+        paymentStatus: normalizePaymentStatus(order.payment_status, PAYMENT_STATUS.PAID),
+        refundStatus: normalizeRefundStatus(order.refund_status, REFUND_STATUS.NONE),
+        paymentMethod: order.payment_method || '',
+        deliveryMethod: order.delivery_method || '',
+        createdAt: order.created_at,
+      }));
+    }
+
+    const pendingPayment = await prisma.pendingPayment.findFirst({
+      where: { order_number: orderNumber },
+      select: {
+        order_number: true,
+        status: true,
+        provider_status: true,
+        payment_status: true,
+        refund_status: true,
+        payment_method: true,
+        delivery_method: true,
+        created_at: true,
+      },
+    });
+
+    if (!pendingPayment) return res.status(404).json({ error: 'Order not found' });
+
+    return res.json(jsonSafe({
+      kind: 'pending_payment',
+      orderCreated: false,
+      paymentState: pendingPayment.status || PAYMENT_STATE_PENDING,
+      providerStatus: pendingPayment.provider_status || '',
+      orderNumber: pendingPayment.order_number,
+      status: pendingPayment.status || PAYMENT_STATE_PENDING,
+      paymentStatus: normalizePaymentStatus(pendingPayment.payment_status, PAYMENT_STATUS.PENDING),
+      refundStatus: normalizeRefundStatus(pendingPayment.refund_status, REFUND_STATUS.NONE),
+      paymentMethod: pendingPayment.payment_method || '',
+      deliveryMethod: pendingPayment.delivery_method || '',
+      createdAt: pendingPayment.created_at,
+    }));
+  } catch (error) {
+    console.error('[server] public order status error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch order status' });
+  }
+});
+
+app.patch('/api/orders/:orderId/cancel', requireAuth, requireCsrf, async (req, res) => {
+  try {
+    const orderIdRaw = Number(String(req.params.orderId || '').trim());
+    if (!Number.isFinite(orderIdRaw) || orderIdRaw <= 0) {
+      return res.status(400).json({ error: 'Valid orderId is required' });
+    }
+
+    const authUserId = req.auth?.user?.id || null;
+    const authEmail = normalizeEmail(req.auth?.user?.email || '');
+    const authPhone = normalizePhone(req.auth?.profile?.phone || req.auth?.user?.user_metadata?.phone || '');
+
+    const whereOr = [];
+    if (authUserId) whereOr.push({ user_id: authUserId });
+    if (authEmail) whereOr.push({ customer_email: authEmail });
+    if (authPhone) whereOr.push({ customer_phone: authPhone });
+
+    if (!whereOr.length) {
+      return res.status(403).json({ error: 'Order access denied' });
+    }
+
+    const orderId = BigInt(Math.floor(orderIdRaw));
+    const existing = await prisma.order.findFirst({
+      where: {
+        id: orderId,
+        OR: whereOr,
+      },
+      select: orderPaymentStateSelect,
+    });
+
+    if (!existing) return res.status(404).json({ error: 'Order not found' });
+
+    const currentStatus = normalizeOrderStatusValue(existing.status);
+    if (currentStatus === ORDER_STATUS_CANCELLED) {
+      return res.json(jsonSafe({
+        ok: true,
+        alreadyCancelled: true,
+        order: existing,
+      }));
+    }
+
+    const result = await applyOrderCancellationFlow(existing, {
+      actorType: 'user',
+      reason: req.body?.reason || '',
+    });
+
+    return res.json(jsonSafe({
+      ok: true,
+      previousStatus: existing.status,
+      action: result.actionTaken,
+      customerMessage: result.customerMessage,
+      order: result.updatedOrder,
+    }));
+  } catch (error) {
+    console.error('[server] cancel my order error:', error);
+    return res.status(error?.statusCode || 500).json({ error: error?.message || 'Failed to cancel order' });
+  }
+});
+
 app.post('/api/contact-messages', async (req, res) => {
   try {
     const name = String(req.body?.name || '').trim();
@@ -1528,17 +3640,83 @@ app.post('/api/contact-messages', async (req, res) => {
 app.get('/api/admin/products', requireAuth, requireAdmin, async (req, res) => {
   try {
     const search = String(req.query.search || '').trim();
+    const category = String(req.query.category || '').trim();
+    const priceFrom = toNumber(req.query.priceFrom, NaN);
+    const priceTo = toNumber(req.query.priceTo, NaN);
+    const stockStatuses = []
+      .concat(req.query.stockStatus || [])
+      .map((value) => String(value || '').trim().toLowerCase())
+      .filter(Boolean);
     const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
     const pageSize = Math.min(100, Math.max(1, Math.floor(Number(req.query.pageSize) || 20)));
-    const where = search
-      ? {
+    const where = {};
+
+    if (search) {
+      where.OR = [
+        { name: { contains: search, mode: 'insensitive' } },
+        { brand: { contains: search, mode: 'insensitive' } },
+        { category: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+
+    if (category && category !== 'all') {
+      const categoryAliases = getCategoryAliasCandidates(category);
+      if (categoryAliases.length === 1) {
+        where.category = {
+          equals: categoryAliases[0],
+          mode: 'insensitive',
+        };
+      } else if (categoryAliases.length > 1) {
+        where.AND = [
+          ...(where.AND || []),
+          {
+            OR: categoryAliases.map((categoryAlias) => ({
+              category: {
+                equals: categoryAlias,
+                mode: 'insensitive',
+              },
+            })),
+          },
+        ];
+      }
+    }
+
+    if (Number.isFinite(priceFrom) || Number.isFinite(priceTo)) {
+      where.price = {};
+      if (Number.isFinite(priceFrom)) where.price.gte = priceFrom;
+      if (Number.isFinite(priceTo)) where.price.lte = priceTo;
+    }
+
+    if (stockStatuses.length > 0 && stockStatuses.length < 3) {
+      const stockConditions = [];
+
+      if (stockStatuses.includes('in_stock')) {
+        stockConditions.push({
+          is_active: true,
+          stock_quantity: { gt: 10 },
+        });
+      }
+
+      if (stockStatuses.includes('low_stock')) {
+        stockConditions.push({
+          is_active: true,
+          stock_quantity: { gt: 0, lte: 10 },
+        });
+      }
+
+      if (stockStatuses.includes('out_of_stock')) {
+        stockConditions.push({
           OR: [
-            { name: { contains: search, mode: 'insensitive' } },
-            { brand: { contains: search, mode: 'insensitive' } },
-            { category: { contains: search, mode: 'insensitive' } },
+            { stock_quantity: { lte: 0 } },
+            { is_active: false },
           ],
-        }
-      : {};
+        });
+      }
+
+      if (stockConditions.length > 0) {
+        where.AND = [...(where.AND || []), { OR: stockConditions }];
+      }
+    }
 
     const [total, products] = await Promise.all([
       prisma.product.count({ where }),
@@ -1565,7 +3743,58 @@ app.get('/api/admin/products', requireAuth, requireAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/admin/products', requireAuth, requireAdmin, async (req, res) => {
+app.post('/api/admin/product-description-images', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  try {
+    const imageBase64 = String(req.body?.imageBase64 || '').trim();
+    const slugHint = String(req.body?.slugHint || 'description').trim() || 'description';
+
+    if (!imageBase64.startsWith('data:image/')) {
+      return res.status(400).json({ error: 'Valid image is required' });
+    }
+
+    const images = await persistProductImages([imageBase64], { slugHint: `${slugHint}-description` });
+    const imageUrl = images[0] || '';
+
+    if (!imageUrl) {
+      return res.status(400).json({ error: 'Image was not saved' });
+    }
+
+    return res.status(201).json(jsonSafe({ imageUrl }));
+  } catch (error) {
+    console.error('[server] upload description image error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to upload description image' });
+  }
+});
+
+function mapVariantImagesToPersistedFiles(specs, sourceImages, persistedImages) {
+  if (!specs || typeof specs !== 'object' || !Array.isArray(specs.variants)) return specs;
+
+  const imageMap = new Map();
+  sourceImages.forEach((source, index) => {
+    if (source && persistedImages[index]) imageMap.set(source, persistedImages[index]);
+  });
+
+  if (!imageMap.size) return specs;
+
+  return {
+    ...specs,
+    variants: specs.variants.map((variant) => {
+      if (!variant || typeof variant !== 'object') return variant;
+      const nextImages = Array.isArray(variant.images)
+        ? uniqueStringArray(variant.images.map((image) => imageMap.get(image) || image))
+        : [];
+      const nextImage = imageMap.get(variant.image) || variant.image || nextImages[0] || null;
+
+      return {
+        ...variant,
+        image: nextImage,
+        images: uniqueStringArray([nextImage, ...nextImages]),
+      };
+    }),
+  };
+}
+
+app.post('/api/admin/products', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
   try {
     const name = String(req.body?.name || '').trim();
     const description = String(req.body?.description || '').trim();
@@ -1578,6 +3807,8 @@ app.post('/api/admin/products', requireAuth, requireAdmin, async (req, res) => {
     const isActive = req.body?.isActive !== false;
     const imageUrlInput = String(req.body?.imageUrl || '').trim();
     const imageBase64 = String(req.body?.imageBase64 || '').trim();
+    const imagesInput = sanitizeArray(req.body?.images);
+    const imageBase64s = sanitizeArray(req.body?.imageBase64s).filter((image) => image.startsWith('data:image/'));
     const features = sanitizeArray(req.body?.features);
     const colors = sanitizeArray(req.body?.colors);
     const storageOptions = sanitizeArray(req.body?.storageOptions);
@@ -1590,8 +3821,16 @@ app.post('/api/admin/products', requireAuth, requireAdmin, async (req, res) => {
       return res.status(400).json({ error: 'Old price is invalid' });
     }
 
-    const imageUrl = imageBase64.startsWith('data:image/') ? imageBase64 : imageUrlInput || null;
+    const incomingImages = uniqueStringArray([
+      ...imagesInput,
+      ...imageBase64s,
+      imageBase64.startsWith('data:image/') ? imageBase64 : '',
+      imageUrlInput,
+    ]);
     const slug = await resolveUniqueProductSlug(name);
+    const images = await persistProductImages(incomingImages, { slugHint: slug || name });
+    const specsWithPersistedVariantImages = mapVariantImagesToPersistedFiles(specs, incomingImages, images);
+    const imageUrl = images[0] || null;
 
     const product = await prisma.product.create({
       data: {
@@ -1605,9 +3844,9 @@ app.post('/api/admin/products', requireAuth, requireAdmin, async (req, res) => {
         stock_quantity: stockQuantity,
         is_active: isActive,
         image_url: imageUrl,
-        images: imageUrl ? [imageUrl] : [],
+        images,
         badge,
-        specs,
+        specs: specsWithPersistedVariantImages,
         features,
         colors,
         storage_options: storageOptions,
@@ -1621,14 +3860,14 @@ app.post('/api/admin/products', requireAuth, requireAdmin, async (req, res) => {
   }
 });
 
-app.patch('/api/admin/products/:productId', requireAuth, requireAdmin, async (req, res) => {
+app.patch('/api/admin/products/:productId', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
   try {
     const productId = parseProductId(req.params.productId);
     if (!productId) return res.status(400).json({ error: 'Valid product id is required' });
 
     const existing = await prisma.product.findUnique({
       where: { id: productId },
-      select: { id: true, slug: true, name: true },
+      select: { id: true, slug: true, name: true, image_url: true, images: true },
     });
     if (!existing) return res.status(404).json({ error: 'Product not found' });
 
@@ -1643,6 +3882,8 @@ app.patch('/api/admin/products/:productId', requireAuth, requireAdmin, async (re
     const isActive = req.body?.isActive !== false;
     const imageUrlInput = String(req.body?.imageUrl || '').trim();
     const imageBase64 = String(req.body?.imageBase64 || '').trim();
+    const imagesInput = sanitizeArray(req.body?.images);
+    const imageBase64s = sanitizeArray(req.body?.imageBase64s).filter((image) => image.startsWith('data:image/'));
     const features = sanitizeArray(req.body?.features);
     const colors = sanitizeArray(req.body?.colors);
     const storageOptions = sanitizeArray(req.body?.storageOptions);
@@ -1655,8 +3896,17 @@ app.patch('/api/admin/products/:productId', requireAuth, requireAdmin, async (re
       return res.status(400).json({ error: 'Old price is invalid' });
     }
 
-    const imageUrl = imageBase64.startsWith('data:image/') ? imageBase64 : imageUrlInput || null;
+    const nextImages = uniqueStringArray([
+      ...imagesInput,
+      ...imageBase64s,
+      imageBase64.startsWith('data:image/') ? imageBase64 : '',
+      imageUrlInput,
+    ]);
     const nextSlug = name === existing.name ? existing.slug : await resolveUniqueProductSlug(name);
+    const sourceImages = nextImages.length ? nextImages : uniqueStringArray([existing.image_url || '', ...(existing.images || [])]);
+    const images = await persistProductImages(sourceImages, { slugHint: nextSlug || name });
+    const specsWithPersistedVariantImages = mapVariantImagesToPersistedFiles(specs, sourceImages, images);
+    const imageUrl = images[0] || null;
 
     const product = await prisma.product.update({
       where: { id: productId },
@@ -1671,9 +3921,9 @@ app.patch('/api/admin/products/:productId', requireAuth, requireAdmin, async (re
         stock_quantity: stockQuantity,
         is_active: isActive,
         image_url: imageUrl,
-        images: imageUrl ? [imageUrl] : [],
+        images,
         badge,
-        specs,
+        specs: specsWithPersistedVariantImages,
         features,
         colors,
         storage_options: storageOptions,
@@ -1688,7 +3938,7 @@ app.patch('/api/admin/products/:productId', requireAuth, requireAdmin, async (re
   }
 });
 
-app.delete('/api/admin/products/:productId', requireAuth, requireAdmin, async (req, res) => {
+app.delete('/api/admin/products/:productId', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
   try {
     const productId = parseProductId(req.params.productId);
     if (!productId) return res.status(400).json({ error: 'Valid product id is required' });
@@ -1699,15 +3949,22 @@ app.delete('/api/admin/products/:productId', requireAuth, requireAdmin, async (r
     });
     if (!existing) return res.status(404).json({ error: 'Product not found' });
 
-    await prisma.product.update({
-      where: { id: productId },
-      data: {
-        is_active: false,
-        updated_at: new Date(),
-      },
+    await prisma.$transaction(async (tx) => {
+      await tx.favorite.deleteMany({
+        where: { product_id: productId },
+      });
+
+      await tx.orderItem.updateMany({
+        where: { product_id: productId },
+        data: { product_id: null },
+      });
+
+      await tx.product.delete({
+        where: { id: productId },
+      });
     });
 
-    return res.json({ ok: true });
+    return res.json({ ok: true, deleted: true });
   } catch (error) {
     console.error('[server] delete admin product error:', error);
     return res.status(500).json({ error: error?.message || 'Failed to delete product' });
@@ -1716,18 +3973,28 @@ app.delete('/api/admin/products/:productId', requireAuth, requireAdmin, async (r
 
 app.get('/api/admin/orders', requireAuth, requireAdmin, async (req, res) => {
   try {
+    await ensureOrderArchiveUpToDate(prisma);
+
     const search = String(req.query.search || '').trim();
-    const status = String(req.query.status || '').trim();
+    const statusValues = []
+      .concat(req.query.status || [])
+      .map((value) => String(value || '').trim())
+      .filter(Boolean);
     const pickupStore = String(req.query.pickupStore || '').trim();
     const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
     const pageSize = Math.min(100, Math.max(1, Math.floor(Number(req.query.pageSize) || 20)));
 
-    const where = {};
-    if (status && status !== 'all') {
-      if (!statusWhitelist.has(status)) {
+    const where = {
+      archived_at: null,
+    };
+    if (statusValues.length > 0 && !(statusValues.length === 1 && statusValues[0] === 'all')) {
+      const normalizedStatuses = normalizeOrderStatusFilters(statusValues);
+      if (normalizedStatuses.length === 0) {
         return res.status(400).json({ error: 'Unsupported status filter' });
       }
-      where.status = status;
+      where.status = {
+        in: normalizedStatuses,
+      };
     }
 
     if (search) {
@@ -1740,12 +4007,14 @@ app.get('/api/admin/orders', requireAuth, requireAdmin, async (req, res) => {
 
     if (pickupStore && pickupStore !== 'all') {
       where.delivery_method = {
-        in: ['Самовивіз', 'РЎР°РјРѕРІРёРІС–Р·', 'Pickup'],
+        in: ['\u0421\u0430\u043c\u043e\u0432\u0438\u0432\u0456\u0437', 'Pickup'],
       };
-      where.shipping_city = {
-        equals: pickupStore,
-        mode: 'insensitive',
-      };
+      if (pickupStore !== 'pickup-only') {
+        where.shipping_city = {
+          equals: pickupStore,
+          mode: 'insensitive',
+        };
+      }
     }
 
     const [total, orders] = await Promise.all([
@@ -1782,7 +4051,73 @@ app.get('/api/admin/orders', requireAuth, requireAdmin, async (req, res) => {
   }
 });
 
-app.patch('/api/admin/orders/:orderId/mark-delivered', requireAuth, requireAdmin, async (req, res) => {
+app.patch('/api/admin/orders/:orderId/mark-delivered', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  try {
+    const orderIdRaw = Number(String(req.params.orderId || '').trim());
+    if (!Number.isFinite(orderIdRaw) || orderIdRaw <= 0) {
+      return res.status(400).json({ error: 'Valid orderId is required' });
+    }
+    const orderId = BigInt(Math.floor(orderIdRaw));
+    const existing = await prisma.order.findUnique({
+      where: { id: orderId },
+      select: {
+        id: true,
+        status: true,
+        order_number: true,
+        delivery_method: true,
+        shipping_city: true,
+        shipping_branch: true,
+        customer_name: true,
+        customer_phone: true,
+        total_amount: true,
+        payment_status: true,
+      },
+    });
+    if (!existing) return res.status(404).json({ error: 'Order not found' });
+    const pickupOrder = isPickupOrder(existing);
+    if (isTerminalOrderStatus(existing.status)) {
+      return res.json(jsonSafe({
+        ok: true,
+        alreadyDelivered: true,
+        status: normalizeOrderStatusValue(existing.status),
+        isPickupOrder: pickupOrder,
+      }));
+    }
+    const nextStatus = getNextOrderStatus(existing);
+    const updated = await prisma.order.update({
+      where: { id: orderId },
+      data: {
+        status: nextStatus,
+        updated_at: new Date(),
+      },
+      select: orderPaymentStateSelect,
+    });
+    if (pickupOrder && nextStatus === ORDER_STATUS_PICKUP_COMPLETED) {
+      notifyPickupOrderEvent({
+        actionLabel: '\u0417\u0430\u043c\u043e\u0432\u043b\u0435\u043d\u043d\u044f \u0432\u0438\u0434\u0430\u043d\u043e \u043a\u043b\u0456\u0454\u043d\u0442\u0443',
+        orderNumber: existing.order_number,
+        pickupStore: existing.shipping_city,
+        pickupAddress: existing.shipping_branch,
+        customerName: existing.customer_name,
+        customerPhone: existing.customer_phone,
+        status: nextStatus,
+        paymentStatus: existing.payment_status,
+        total: existing.total_amount,
+      }).catch(() => {});
+    }
+    return res.json(jsonSafe({
+      ok: true,
+      previousStatus: existing.status,
+      isPickupOrder: pickupOrder,
+      order: updated,
+    }));
+  } catch (error) {
+    console.error('[server] mark delivered error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to update order status' });
+  }
+});
+
+app.patch('/api/admin/orders/:orderId/mark-paid', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
   try {
     const orderIdRaw = Number(String(req.params.orderId || '').trim());
     if (!Number.isFinite(orderIdRaw) || orderIdRaw <= 0) {
@@ -1792,32 +4127,162 @@ app.patch('/api/admin/orders/:orderId/mark-delivered', requireAuth, requireAdmin
     const orderId = BigInt(Math.floor(orderIdRaw));
     const existing = await prisma.order.findUnique({
       where: { id: orderId },
-      select: { id: true, status: true },
+      select: orderPaymentStateSelect,
     });
+
     if (!existing) return res.status(404).json({ error: 'Order not found' });
 
-    if (existing.status === ORDER_STATUS_DELIVERED) {
-      return res.json(jsonSafe({ ok: true, alreadyDelivered: true, status: ORDER_STATUS_DELIVERED }));
+    if (isTerminalOrderStatus(existing.status) && normalizeOrderStatusValue(existing.status) !== ORDER_STATUS_PICKUP_COMPLETED) {
+      return res.status(409).json({ error: 'Не можна позначити оплату для скасованого або закритого замовлення' });
     }
 
-    const nextStatus = existing.status === ORDER_STATUS_PROCESSED ? ORDER_STATUS_DELIVERED : ORDER_STATUS_PROCESSED;
+    const updated = await prisma.$transaction(async (tx) => {
+      const nextOrder = await tx.order.update({
+        where: { id: orderId },
+        data: {
+          payment_provider: PAYMENT_PROVIDER.OFFLINE,
+          payment_status: PAYMENT_STATUS.PAID,
+          paid_at: existing.paid_at || new Date(),
+          updated_at: new Date(),
+        },
+        select: orderPaymentStateSelect,
+      });
 
-    const updated = await prisma.order.update({
-      where: { id: orderId },
-      data: {
-        status: nextStatus,
-        updated_at: new Date(),
-      },
-      select: {
-        id: true,
-        status: true,
-      },
+      await recordPaymentLog({
+        tx,
+        orderId: nextOrder.id,
+        provider: PAYMENT_PROVIDER.OFFLINE,
+        action: 'mark_paid',
+        status: PAYMENT_STATUS.PAID,
+        amount: nextOrder.total_amount,
+        reason: 'Оплату при отриманні підтверджено адміністратором',
+        message: 'Адміністратор позначив замовлення як оплачене',
+        metadata: {
+          actorType: 'admin',
+          previousPaymentStatus: existing.payment_status,
+        },
+      });
+
+      return nextOrder;
     });
 
-    return res.json(jsonSafe({ ok: true, previousStatus: existing.status, order: updated }));
+    if (isPickupOrder(updated)) {
+      notifyPickupOrderEvent({
+        actionLabel: 'Оплату при отриманні підтверджено',
+        orderNumber: updated.order_number,
+        pickupStore: updated.shipping_city,
+        pickupAddress: updated.shipping_branch,
+        customerName: updated.customer_name,
+        customerPhone: updated.customer_phone,
+        status: updated.status,
+        paymentStatus: updated.payment_status,
+        total: updated.total_amount,
+      }).catch(() => {});
+    }
+
+    return res.json(jsonSafe({
+      ok: true,
+      previousPaymentStatus: existing.payment_status,
+      order: updated,
+    }));
   } catch (error) {
-    console.error('[server] mark delivered error:', error);
-    return res.status(500).json({ error: error?.message || 'Failed to update order status' });
+    console.error('[server] mark paid error:', error);
+    return res.status(error?.statusCode || 500).json({ error: error?.message || 'Failed to mark order as paid' });
+  }
+});
+
+app.patch('/api/admin/orders/:orderId/cancel', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  try {
+    const orderIdRaw = Number(String(req.params.orderId || '').trim());
+    if (!Number.isFinite(orderIdRaw) || orderIdRaw <= 0) {
+      return res.status(400).json({ error: 'Valid orderId is required' });
+    }
+
+    const orderId = BigInt(Math.floor(orderIdRaw));
+    const existing = await prisma.order.findUnique({
+      where: { id: orderId },
+      select: orderPaymentStateSelect,
+    });
+
+    if (!existing) return res.status(404).json({ error: 'Order not found' });
+
+    const currentStatus = normalizeOrderStatusValue(existing.status);
+    if (currentStatus === ORDER_STATUS_CANCELLED) {
+      return res.json(jsonSafe({
+        ok: true,
+        alreadyCancelled: true,
+        order: existing,
+      }));
+    }
+
+    const result = await applyOrderCancellationFlow(existing, {
+      actorType: 'admin',
+      reason: req.body?.reason || '',
+    });
+
+    return res.json(jsonSafe({
+      ok: true,
+      previousStatus: existing.status,
+      action: result.actionTaken,
+      customerMessage: result.customerMessage,
+      order: result.updatedOrder,
+    }));
+  } catch (error) {
+    console.error('[server] cancel order error:', error);
+    return res.status(error?.statusCode || 500).json({ error: error?.message || 'Failed to cancel order' });
+  }
+});
+
+app.patch('/api/admin/orders/:orderId/refund', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  try {
+    const orderIdRaw = Number(String(req.params.orderId || '').trim());
+    if (!Number.isFinite(orderIdRaw) || orderIdRaw <= 0) {
+      return res.status(400).json({ error: 'Valid orderId is required' });
+    }
+
+    const orderId = BigInt(Math.floor(orderIdRaw));
+    const existing = await prisma.order.findUnique({
+      where: { id: orderId },
+      select: orderPaymentStateSelect,
+    });
+
+    if (!existing) return res.status(404).json({ error: 'Order not found' });
+
+    const paymentProvider = resolveOrderPaymentProvider(existing);
+    if (!isOnlinePaymentProvider(paymentProvider)) {
+      return res.status(409).json({ error: 'Для цього замовлення повернення коштів не потрібне' });
+    }
+
+    const paymentStatus = normalizePaymentStatus(existing.payment_status, PAYMENT_STATUS.PENDING);
+    const refundStatus = normalizeRefundStatus(existing.refund_status, REFUND_STATUS.NONE);
+
+    if (paymentStatus === PAYMENT_STATUS.REFUNDED || refundStatus === REFUND_STATUS.SUCCEEDED) {
+      return res.json(jsonSafe({
+        ok: true,
+        alreadyRefunded: true,
+        customerMessage: 'Кошти вже повернено на карту клієнта.',
+        order: existing,
+      }));
+    }
+
+    if (!(shouldAttemptVoid(paymentStatus) || shouldAttemptRefund(paymentStatus) || refundStatus === REFUND_STATUS.FAILED)) {
+      return res.status(409).json({ error: 'Цей платіж зараз не можна повернути' });
+    }
+
+    const result = await applyOrderCancellationFlow(existing, {
+      actorType: 'admin',
+      reason: req.body?.reason || 'Повернення коштів ініційоване адміністратором',
+    });
+
+    return res.json(jsonSafe({
+      ok: true,
+      action: result.actionTaken,
+      customerMessage: result.customerMessage,
+      order: result.updatedOrder,
+    }));
+  } catch (error) {
+    console.error('[server] refund order error:', error);
+    return res.status(error?.statusCode || 500).json({ error: error?.message || 'Failed to refund order' });
   }
 });
 
@@ -1835,15 +4300,294 @@ app.get('/api/admin/dashboard', requireAuth, requireAdmin, async (_req, res) => 
           created_at: true,
           customer_name: true,
           order_number: true,
+          delivery_method: true,
+          shipping_city: true,
+          shipping_branch: true,
         },
         orderBy: { created_at: 'desc' },
       }),
     ]);
-
     return res.json(jsonSafe({ products, orders }));
   } catch (error) {
     console.error('[server] admin dashboard error:', error);
     return res.status(500).json({ error: error?.message || 'Failed to fetch dashboard data' });
+  }
+});
+
+app.get('/api/admin/analytics', requireAuth, requireAdmin, async (_req, res) => {
+  try {
+    const [orders, products] = await Promise.all([
+      prisma.order.findMany({
+        select: {
+          id: true,
+          status: true,
+          total_amount: true,
+          delivery_method: true,
+          payment_method: true,
+          created_at: true,
+        },
+        orderBy: { created_at: 'desc' },
+      }),
+      prisma.product.findMany({
+        select: {
+          id: true,
+          category: true,
+          stock_quantity: true,
+          is_active: true,
+        },
+      }),
+    ]);
+
+    const last14DaysMap = new Map();
+    for (let i = 13; i >= 0; i -= 1) {
+      const date = new Date();
+      date.setHours(0, 0, 0, 0);
+      date.setDate(date.getDate() - i);
+      const key = date.toISOString().slice(0, 10);
+      last14DaysMap.set(key, {
+        date: key,
+        revenue: 0,
+        orders: 0,
+      });
+    }
+
+    const statusSummaryMap = new Map();
+    const deliverySummaryMap = new Map();
+    const paymentSummaryMap = new Map();
+
+    orders.forEach((order) => {
+      const status = normalizeOrderStatusValue(order.status);
+      const total = toNumber(order.total_amount, 0);
+      const delivery = String(order.delivery_method || 'РќРµ РІРєР°Р·Р°РЅРѕ').trim() || 'РќРµ РІРєР°Р·Р°РЅРѕ';
+      const payment = String(order.payment_method || 'РќРµ РІРєР°Р·Р°РЅРѕ').trim() || 'РќРµ РІРєР°Р·Р°РЅРѕ';
+      const dayKey = new Date(order.created_at).toISOString().slice(0, 10);
+
+      statusSummaryMap.set(status, {
+        name: status,
+        orders: (statusSummaryMap.get(status)?.orders || 0) + 1,
+        revenue: roundCurrency((statusSummaryMap.get(status)?.revenue || 0) + total),
+      });
+
+      deliverySummaryMap.set(delivery, {
+        name: delivery,
+        orders: (deliverySummaryMap.get(delivery)?.orders || 0) + 1,
+      });
+
+      paymentSummaryMap.set(payment, {
+        name: payment,
+        orders: (paymentSummaryMap.get(payment)?.orders || 0) + 1,
+      });
+
+      if (last14DaysMap.has(dayKey)) {
+        const currentDay = last14DaysMap.get(dayKey);
+        currentDay.orders += 1;
+        currentDay.revenue = roundCurrency(currentDay.revenue + total);
+      }
+    });
+
+    const categorySummaryMap = new Map();
+    products.forEach((product) => {
+      const category = String(product.category || 'other').trim() || 'other';
+      categorySummaryMap.set(category, {
+        name: category,
+        products: (categorySummaryMap.get(category)?.products || 0) + 1,
+        active: (categorySummaryMap.get(category)?.active || 0) + (product.is_active !== false ? 1 : 0),
+        lowStock: (categorySummaryMap.get(category)?.lowStock || 0) + (toNumber(product.stock_quantity, 0) > 0 && toNumber(product.stock_quantity, 0) <= 10 ? 1 : 0),
+      });
+    });
+
+    const totalRevenue = orders.reduce((sum, order) => sum + toNumber(order.total_amount, 0), 0);
+    const averageOrderValue = orders.length ? roundCurrency(totalRevenue / orders.length) : 0;
+
+    return res.json(jsonSafe({
+      totalRevenue,
+      averageOrderValue,
+      totalOrders: orders.length,
+      statusSummary: Array.from(statusSummaryMap.values()),
+      deliverySummary: Array.from(deliverySummaryMap.values()).sort((a, b) => b.orders - a.orders),
+      paymentSummary: Array.from(paymentSummaryMap.values()).sort((a, b) => b.orders - a.orders),
+      categorySummary: Array.from(categorySummaryMap.values()).sort((a, b) => b.products - a.products),
+      dailyTrend: Array.from(last14DaysMap.values()),
+    }));
+  } catch (error) {
+    console.error('[server] admin analytics error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch analytics data' });
+  }
+});
+
+app.get('/api/admin/settings', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const [homePage, promotions] = await Promise.all([
+      getHomePageSettings(),
+      getPromotionsSettings(),
+    ]);
+    const activePromotions = promotions.filter((promotion) => promotion.isActive);
+    const firstActivePromotion = activePromotions[0] || null;
+
+    return res.json({
+      admin: {
+        email: req.auth.user.email,
+        firstName: req.auth.profile?.first_name || '',
+        lastName: req.auth.profile?.last_name || '',
+        isAdmin: req.auth.profile?.is_admin === true,
+      },
+      security: {
+        cookieAuth: true,
+        csrfProtection: true,
+        sameSite: 'Lax',
+        secureCookies: isProduction,
+        allowedOrigins: Array.from(allowedOrigins),
+      },
+      integrations: {
+        novaPoshtaConfigured: Boolean(novaPoshtaApiKey),
+        liqPayConfigured: Boolean(process.env.LIQPAY_PUBLIC_KEY && process.env.LIQPAY_PRIVATE_KEY),
+        promoConfigured: activePromotions.length > 0,
+        basODataConfigured: basODataSyncService.isConfigured(),
+        basODataSyncEnabled: basODataSyncService.isEnabled(),
+      },
+      commerce: {
+        freeNovaPoshtaThreshold: FREE_NOVA_POSHTA_THRESHOLD,
+        promoCode: firstActivePromotion?.code || null,
+        promoDiscountPercent: firstActivePromotion?.discountPercent || 0,
+        promoCodesCount: promotions.length,
+        promoActiveCount: activePromotions.length,
+      },
+      homePage,
+    });
+  } catch (error) {
+    console.error('[server] admin settings error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch settings' });
+  }
+});
+
+app.post('/api/admin/integrations/bas/sync', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  try {
+    const scope = String(req.body?.scope || 'all').trim().toLowerCase();
+    if (!basODataSyncService.isConfigured()) {
+      return res.status(503).json({ error: 'BAS OData is not configured' });
+    }
+
+    let result;
+    if (scope === 'stores') result = await basODataSyncService.syncStores();
+    else if (scope === 'prices') result = await basODataSyncService.syncPrices();
+    else if (scope === 'stock') result = await basODataSyncService.syncStock();
+    else result = await basODataSyncService.runFullSync('admin_manual');
+
+    return res.json(jsonSafe({ ok: true, scope, result }));
+  } catch (error) {
+    console.error('[server] BAS sync error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to sync BAS OData' });
+  }
+});
+
+app.patch('/api/admin/settings/home-page', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  try {
+    const homePage = await saveHomePageSettings(req.body || {});
+    return res.json({ ok: true, homePage });
+  } catch (error) {
+    console.error('[server] update home page settings error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to update home page settings' });
+  }
+});
+
+app.get('/api/admin/promotions', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const promotions = await getPromotionsSettings();
+    return res.json({ promotions });
+  } catch (error) {
+    console.error('[server] admin promotions error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch promotions' });
+  }
+});
+
+app.post('/api/admin/promotions', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  try {
+    const code = normalizePromoCodeInput(req.body?.code);
+    const discountPercent = normalizePromoDiscountPercent(req.body?.discountPercent);
+    const isActive = req.body?.isActive !== false;
+
+    if (!code) return res.status(400).json({ error: 'Promo code is required' });
+    if (discountPercent <= 0) return res.status(400).json({ error: 'Discount percent must be greater than 0' });
+
+    const promotions = await getPromotionsSettings();
+    if (promotions.some((promotion) => promotion.code === code)) {
+      return res.status(409).json({ error: 'Такий промокод уже існує' });
+    }
+
+    const now = new Date().toISOString();
+    const nextPromotions = await savePromotionsSettings([
+      ...promotions,
+      {
+        id: crypto.randomUUID(),
+        code,
+        discountPercent,
+        isActive,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+
+    return res.status(201).json({ promotions: nextPromotions });
+  } catch (error) {
+    console.error('[server] create admin promotion error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to create promotion' });
+  }
+});
+
+app.patch('/api/admin/promotions/:promotionId', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  try {
+    const promotionId = String(req.params.promotionId || '').trim();
+    const promotions = await getPromotionsSettings();
+    const existing = promotions.find((promotion) => promotion.id === promotionId);
+    if (!existing) return res.status(404).json({ error: 'Promotion not found' });
+
+    const code = req.body?.code == null ? existing.code : normalizePromoCodeInput(req.body.code);
+    const discountPercent = req.body?.discountPercent == null
+      ? existing.discountPercent
+      : normalizePromoDiscountPercent(req.body.discountPercent);
+    const isActive = req.body?.isActive == null ? existing.isActive : req.body.isActive !== false;
+
+    if (!code) return res.status(400).json({ error: 'Promo code is required' });
+    if (discountPercent <= 0) return res.status(400).json({ error: 'Discount percent must be greater than 0' });
+    if (promotions.some((promotion) => promotion.id !== promotionId && promotion.code === code)) {
+      return res.status(409).json({ error: 'Такий промокод уже існує' });
+    }
+
+    const now = new Date().toISOString();
+    const nextPromotions = await savePromotionsSettings(promotions.map((promotion) => (
+      promotion.id === promotionId
+        ? {
+            ...promotion,
+            code,
+            discountPercent,
+            isActive,
+            updatedAt: now,
+          }
+        : promotion
+    )));
+
+    return res.json({ promotions: nextPromotions });
+  } catch (error) {
+    console.error('[server] update admin promotion error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to update promotion' });
+  }
+});
+
+app.delete('/api/admin/promotions/:promotionId', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  try {
+    const promotionId = String(req.params.promotionId || '').trim();
+    const promotions = await getPromotionsSettings();
+    const nextPromotions = promotions.filter((promotion) => promotion.id !== promotionId);
+
+    if (nextPromotions.length === promotions.length) {
+      return res.status(404).json({ error: 'Promotion not found' });
+    }
+
+    const savedPromotions = await savePromotionsSettings(nextPromotions);
+    return res.json({ ok: true, promotions: savedPromotions });
+  } catch (error) {
+    console.error('[server] delete admin promotion error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to delete promotion' });
   }
 });
 
@@ -1908,30 +4652,41 @@ app.get('/api/admin/customers', requireAuth, requireAdmin, async (req, res) => {
   }
 });
 
-app.post('/api/payments/liqpay/create-session', (req, res) => {
-  const publicKey = process.env.LIQPAY_PUBLIC_KEY;
-  const privateKey = process.env.LIQPAY_PRIVATE_KEY;
+function buildLiqPayCheckoutResponse({ publicKey, privateKey, draft, requestBody = {} }) {
+  const { paymentMethod, description, successUrl } = requestBody || {};
+  let resultUrl = `${frontendUrl}/order-success?orderId=${encodeURIComponent(draft.orderNumber)}&source=liqpay`;
 
-  if (!publicKey || !privateKey) {
-    return res.status(500).json({ error: 'LiqPay keys are not configured on payment server.' });
-  }
+  if (String(successUrl || '').trim()) {
+    let normalizedResultUrl;
+    try {
+      normalizedResultUrl = new URL(String(successUrl).trim(), frontendUrl);
+    } catch {
+      throw createHttpError('Некоректний successUrl для онлайн-оплати');
+    }
 
-  const { orderId, amount, paymentMethod, description, successUrl, serverUrl } = req.body || {};
-  if (!orderId || !amount) {
-    return res.status(400).json({ error: 'orderId and amount are required.' });
+    if (!allowedOrigins.has(normalizedResultUrl.origin)) {
+      throw createHttpError('Некоректний домен повернення після онлайн-оплати');
+    }
+    if (!normalizedResultUrl.searchParams.get('orderId')) {
+      normalizedResultUrl.searchParams.set('orderId', draft.orderNumber);
+    }
+    if (!normalizedResultUrl.searchParams.get('source')) {
+      normalizedResultUrl.searchParams.set('source', 'liqpay');
+    }
+    resultUrl = normalizedResultUrl.toString();
   }
 
   const payload = {
     public_key: publicKey,
-    version: '3',
+    version: process.env.LIQPAY_API_VERSION || '3',
     action: 'pay',
-    amount: String(amount),
-    currency: 'UAH',
-    description: description || `Order payment ${orderId}`,
-    order_id: String(orderId),
-    result_url: successUrl || `${frontendUrl}/order-success?orderId=${encodeURIComponent(String(orderId))}`,
-    server_url: serverUrl || process.env.LIQPAY_SERVER_URL || undefined,
-    paytypes: resolvePayTypes(paymentMethod),
+    amount: String(draft.total),
+    currency: process.env.LIQPAY_CURRENCY || 'UAH',
+    description: description || `Оплата замовлення ${draft.orderNumber}`,
+    order_id: draft.orderNumber,
+    result_url: resultUrl,
+    server_url: process.env.LIQPAY_SERVER_URL || undefined,
+    paytypes: resolvePayTypes(paymentMethod || draft.paymentMethodKey),
     sandbox: process.env.LIQPAY_SANDBOX === 'true' ? '1' : undefined,
     language: 'uk',
   };
@@ -1939,19 +4694,182 @@ app.post('/api/payments/liqpay/create-session', (req, res) => {
   const normalizedPayload = Object.fromEntries(
     Object.entries(payload).filter(([, value]) => value !== undefined && value !== null && value !== ''),
   );
-
   const data = Buffer.from(JSON.stringify(normalizedPayload)).toString('base64');
-  const signature = buildLiqPaySignature(privateKey, data);
 
-  return res.json({
+  return {
     checkoutUrl: 'https://www.liqpay.ua/api/3/checkout',
     data,
-    signature,
-  });
+    signature: buildLiqPaySignature(privateKey, data),
+    orderNumber: draft.orderNumber,
+  };
+}
+
+app.post('/api/payments/liqpay/create-session', paymentSessionRateLimiter, async (req, res) => {
+  try {
+    const publicKey = process.env.LIQPAY_PUBLIC_KEY;
+    const privateKey = process.env.LIQPAY_PRIVATE_KEY;
+
+    if (!publicKey || !privateKey) {
+      return res.status(500).json({ error: 'LiqPay keys are not configured on payment server.' });
+    }
+
+    const idempotentOrderNumber = buildIdempotentOrderNumber(req.body?.idempotencyKey);
+    if (idempotentOrderNumber) {
+      const [existingOrder, existingPendingPayment] = await Promise.all([
+        prisma.order.findUnique({
+          where: { order_number: idempotentOrderNumber },
+          select: { id: true, order_number: true },
+        }),
+        prisma.pendingPayment.findUnique({
+          where: { order_number: idempotentOrderNumber },
+        }),
+      ]);
+
+      if (existingOrder) {
+        return res.status(409).json({ error: 'Замовлення для цієї оплати вже створено', orderNumber: existingOrder.order_number });
+      }
+
+      if (existingPendingPayment && existingPendingPayment.status === PAYMENT_STATE_PENDING) {
+        const retryDraft = await buildOrderDraftFromPayload(req.body || {});
+        const retryRequestHash = buildPaymentRequestHash(retryDraft);
+
+        if (existingPendingPayment.request_hash && existingPendingPayment.request_hash !== retryRequestHash) {
+          return res.status(409).json({ error: 'Дані оплати змінилися. Оновіть checkout і спробуйте ще раз.' });
+        }
+
+        return res.json(buildLiqPayCheckoutResponse({
+          publicKey,
+          privateKey,
+          draft: {
+            orderNumber: existingPendingPayment.order_number,
+            total: existingPendingPayment.total_amount,
+            paymentMethodKey: existingPendingPayment.payment_method_key,
+          },
+          requestBody: req.body || {},
+        }));
+      }
+    }
+
+    const draft = await buildOrderDraftFromPayload(req.body || {});
+    if (!isOnlinePaymentMethod(draft.paymentMethodKey)) {
+      return res.status(400).json({ error: 'Only online payment methods can create a payment session' });
+    }
+
+    const pendingPaymentData = {
+      order_number: draft.orderNumber,
+      request_hash: buildPaymentRequestHash(draft),
+      user_id: draft.safeUserId,
+      customer_name: draft.customerName,
+      customer_email: draft.customerEmail,
+      customer_phone: draft.customerPhone,
+      payment_method: draft.paymentMethod || draft.paymentMethodKey,
+      payment_method_key: draft.paymentMethodKey,
+      delivery_method: draft.deliveryMethod,
+      delivery_method_key: draft.deliveryMethodKey,
+      shipping_data: draft.shippingData,
+      items_data: draft.itemsData,
+      promo_code: draft.promoCode || null,
+      subtotal_amount: draft.subtotal,
+      discount_amount: draft.discountAmount,
+      delivery_cost: draft.deliveryCost,
+      total_amount: draft.total,
+      items_count: draft.itemsCount,
+      provider: ONLINE_PAYMENT_PROVIDER,
+      provider_status: 'prepared',
+      payment_status: PAYMENT_STATUS.PENDING,
+      status: PAYMENT_STATE_PENDING,
+      refund_amount: 0,
+      refund_status: REFUND_STATUS.NONE,
+      refund_reason: null,
+      transaction_id: null,
+      paid_at: null,
+      order_id: null,
+    };
+
+    const pendingPayment = await prisma.pendingPayment.upsert({
+      where: { order_number: draft.orderNumber },
+      create: pendingPaymentData,
+      update: pendingPaymentData,
+    });
+
+    await recordPaymentLog({
+      pendingPaymentId: pendingPayment.id,
+      provider: ONLINE_PAYMENT_PROVIDER,
+      action: 'create_session',
+      status: PAYMENT_STATUS.PENDING,
+      amount: draft.total,
+      message: 'Створено сесію онлайн-оплати',
+      metadata: {
+        orderNumber: draft.orderNumber,
+        paymentMethod: draft.paymentMethodKey,
+      },
+    });
+
+    return res.json(buildLiqPayCheckoutResponse({
+      publicKey,
+      privateKey,
+      draft,
+      requestBody: req.body || {},
+    }));
+
+    const { paymentMethod, description, successUrl } = req.body || {};
+    let resultUrl = `${frontendUrl}/order-success?orderId=${encodeURIComponent(draft.orderNumber)}&source=liqpay`;
+
+    if (String(successUrl || '').trim()) {
+      try {
+        const normalizedResultUrl = new URL(String(successUrl).trim(), frontendUrl);
+        if (!allowedOrigins.has(normalizedResultUrl.origin)) {
+          return res.status(400).json({ error: 'Некоректний домен повернення після онлайн-оплати' });
+        }
+        if (!normalizedResultUrl.searchParams.get('orderId')) {
+          normalizedResultUrl.searchParams.set('orderId', draft.orderNumber);
+        }
+        if (!normalizedResultUrl.searchParams.get('source')) {
+          normalizedResultUrl.searchParams.set('source', 'liqpay');
+        }
+        resultUrl = normalizedResultUrl.toString();
+      } catch {
+        return res.status(400).json({ error: 'Некоректний successUrl для онлайн-оплати' });
+      }
+    }
+
+    const payload = {
+      public_key: publicKey,
+      version: '3',
+      action: 'pay',
+      amount: String(draft.total),
+      currency: 'UAH',
+      description: description || `Оплата замовлення ${draft.orderNumber}`,
+      order_id: draft.orderNumber,
+      result_url: resultUrl,
+      server_url: process.env.LIQPAY_SERVER_URL || undefined,
+      paytypes: resolvePayTypes(paymentMethod || draft.paymentMethodKey),
+      sandbox: process.env.LIQPAY_SANDBOX === 'true' ? '1' : undefined,
+      language: 'uk',
+    };
+
+    const normalizedPayload = Object.fromEntries(
+      Object.entries(payload).filter(([, value]) => value !== undefined && value !== null && value !== ''),
+    );
+
+    const data = Buffer.from(JSON.stringify(normalizedPayload)).toString('base64');
+    const signature = buildLiqPaySignature(privateKey, data);
+
+    return res.json({
+      checkoutUrl: 'https://www.liqpay.ua/api/3/checkout',
+      data,
+      signature,
+      orderNumber: draft.orderNumber,
+    });
+  } catch (error) {
+    console.error('[server] create liqpay session error:', error);
+    return res.status(error?.statusCode || 500).json({ error: error?.message || 'Failed to create payment session' });
+  }
 });
 
 app.post('/api/payments/liqpay/webhook', async (req, res) => {
   try {
+    const publicKey = process.env.LIQPAY_PUBLIC_KEY;
     const privateKey = process.env.LIQPAY_PRIVATE_KEY;
     const data = req.body?.data;
     const signature = req.body?.signature;
@@ -1960,18 +4878,463 @@ app.post('/api/payments/liqpay/webhook', async (req, res) => {
     }
 
     const expected = buildLiqPaySignature(privateKey, data);
-    if (expected !== signature) return res.status(401).send('invalid_signature');
+    if (!isSafeEqualString(expected, signature)) return res.status(401).send('invalid_signature');
 
     const decoded = JSON.parse(Buffer.from(data, 'base64').toString('utf8'));
     const orderNumber = String(decoded?.order_id || '');
-    const status = mapLiqPayStatusToOrderStatus(decoded?.status);
     if (!orderNumber) return res.status(400).send('missing_order_id');
-    if (!statusWhitelist.has(status)) return res.status(400).send('invalid_status');
+    const paymentState = resolveLiqPayPaymentState(decoded?.status);
+    const providerPaymentStatus = resolveLiqPayPaymentStatus(decoded?.status);
+    const transactionId = resolveLiqPayTransactionId(decoded);
 
-    await prisma.order.updateMany({
-      where: { order_number: orderNumber },
-      data: { status },
+    const result = await prisma.$transaction(async (tx) => {
+      const pendingPayment = await tx.pendingPayment.findUnique({
+        where: { order_number: orderNumber },
+      });
+
+      if (!pendingPayment) {
+        const existingOrder = await tx.order.findUnique({
+          where: { order_number: orderNumber },
+          select: orderPaymentStateSelect,
+        });
+
+        if (!existingOrder) {
+          return { createdOrder: null, pendingPayment: null };
+        }
+
+        if (providerPaymentStatus === PAYMENT_STATUS.REFUNDED) {
+          if (!isWebhookAmountCompatible(decoded?.amount, existingOrder.refund_amount || existingOrder.total_amount)) {
+            await recordPaymentLog({
+              tx,
+              orderId: existingOrder.id,
+              provider: ONLINE_PAYMENT_PROVIDER,
+              action: 'refund_webhook_rejected',
+              status: PAYMENT_STATUS.REFUND_FAILED,
+              amount: roundCurrency(Math.max(0, toNumber(decoded?.amount, 0))),
+              transactionId,
+              message: 'LiqPay refund webhook rejected because refund amount is not compatible with expected amount',
+              metadata: decoded,
+            });
+
+            return { createdOrder: existingOrder, pendingPayment: null, rejected: true };
+          }
+
+          const updatedOrder = await tx.order.update({
+            where: { id: existingOrder.id },
+            data: {
+              status: ORDER_STATUS_REFUNDED,
+              payment_provider: ONLINE_PAYMENT_PROVIDER,
+              transaction_id: transactionId,
+              payment_status: PAYMENT_STATUS.REFUNDED,
+              refund_status: REFUND_STATUS.SUCCEEDED,
+              refund_amount: roundCurrency(Math.max(0, toNumber(decoded?.amount, existingOrder.total_amount))),
+              refunded_at: new Date(),
+              updated_at: new Date(),
+            },
+            select: orderPaymentStateSelect,
+          });
+
+          await recordPaymentLog({
+            tx,
+            orderId: updatedOrder.id,
+            provider: ONLINE_PAYMENT_PROVIDER,
+            action: 'refund_webhook',
+            status: String(decoded?.status || '') || PAYMENT_STATUS.REFUNDED,
+            amount: updatedOrder.refund_amount,
+            transactionId,
+            message: 'Провайдер підтвердив повернення коштів',
+            metadata: decoded,
+          });
+
+          return { createdOrder: updatedOrder, pendingPayment: null };
+        }
+
+        if (providerPaymentStatus === PAYMENT_STATUS.FAILED && normalizeRefundStatus(existingOrder.refund_status) === REFUND_STATUS.PENDING) {
+          const updatedOrder = await tx.order.update({
+            where: { id: existingOrder.id },
+            data: {
+              status: ORDER_STATUS_ERROR,
+              payment_status: PAYMENT_STATUS.REFUND_FAILED,
+              refund_status: REFUND_STATUS.FAILED,
+              updated_at: new Date(),
+            },
+            select: orderPaymentStateSelect,
+          });
+
+          await recordPaymentLog({
+            tx,
+            orderId: updatedOrder.id,
+            provider: ONLINE_PAYMENT_PROVIDER,
+            action: 'refund_webhook',
+            status: PAYMENT_STATUS.REFUND_FAILED,
+            amount: updatedOrder.refund_amount ?? updatedOrder.total_amount,
+            transactionId,
+            message: 'Провайдер повідомив про помилку повернення коштів',
+            metadata: decoded,
+          });
+
+          return { createdOrder: updatedOrder, pendingPayment: null };
+        }
+
+        return { createdOrder: existingOrder, pendingPayment: null };
+      }
+
+      if (paymentState === PAYMENT_STATE_SUCCEEDED) {
+        const decodedAmount = roundCurrency(toNumber(decoded?.amount, NaN));
+        const pendingAmount = roundCurrency(toNumber(pendingPayment.total_amount, NaN));
+        const decodedCurrency = String(decoded?.currency || '').trim().toUpperCase();
+        const decodedPublicKey = String(decoded?.public_key || '').trim();
+
+        if (!Number.isFinite(decodedAmount) || decodedAmount !== pendingAmount || decodedCurrency !== 'UAH') {
+          await tx.pendingPayment.update({
+            where: { id: pendingPayment.id },
+            data: {
+              provider_status: String(decoded?.status || '') || null,
+              transaction_id: transactionId,
+              payment_status: PAYMENT_STATUS.FAILED,
+              status: PAYMENT_STATE_FAILED,
+            },
+          });
+
+          await recordPaymentLog({
+            tx,
+            pendingPaymentId: pendingPayment.id,
+            provider: ONLINE_PAYMENT_PROVIDER,
+            action: 'payment_webhook_rejected',
+            status: PAYMENT_STATUS.FAILED,
+            amount: decodedAmount,
+            transactionId,
+            message: 'LiqPay webhook rejected because amount or currency does not match pending payment',
+            metadata: {
+              orderNumber,
+              expectedAmount: pendingAmount,
+              receivedAmount: decodedAmount,
+              receivedCurrency: decodedCurrency,
+            },
+          });
+
+          return { createdOrder: null, pendingPayment: null, rejected: true };
+        }
+
+        if (publicKey && decodedPublicKey && decodedPublicKey !== publicKey) {
+          await recordPaymentLog({
+            tx,
+            pendingPaymentId: pendingPayment.id,
+            provider: ONLINE_PAYMENT_PROVIDER,
+            action: 'payment_webhook_rejected',
+            status: PAYMENT_STATUS.FAILED,
+            amount: decodedAmount,
+            transactionId,
+            message: 'LiqPay webhook rejected because public key does not match',
+            metadata: {
+              orderNumber,
+            },
+          });
+
+          return { createdOrder: null, pendingPayment: null, rejected: true };
+        }
+      }
+
+      const linkedOrder = pendingPayment.order_id
+        ? await tx.order.findUnique({ where: { id: pendingPayment.order_id }, select: orderPaymentStateSelect })
+        : await tx.order.findUnique({ where: { order_number: orderNumber }, select: orderPaymentStateSelect });
+
+      if (linkedOrder && providerPaymentStatus === PAYMENT_STATUS.REFUNDED) {
+        if (!isWebhookAmountCompatible(decoded?.amount, linkedOrder.refund_amount || linkedOrder.total_amount)) {
+          await recordPaymentLog({
+            tx,
+            orderId: linkedOrder.id,
+            pendingPaymentId: pendingPayment.id,
+            provider: ONLINE_PAYMENT_PROVIDER,
+            action: 'refund_webhook_rejected',
+            status: PAYMENT_STATUS.REFUND_FAILED,
+            amount: roundCurrency(Math.max(0, toNumber(decoded?.amount, 0))),
+            transactionId,
+            message: 'LiqPay refund webhook rejected because refund amount is not compatible with expected amount',
+            metadata: decoded,
+          });
+
+          return { createdOrder: linkedOrder, pendingPayment, rejected: true };
+        }
+
+        const updatedOrder = await tx.order.update({
+          where: { id: linkedOrder.id },
+          data: {
+            status: ORDER_STATUS_REFUNDED,
+            payment_provider: ONLINE_PAYMENT_PROVIDER,
+            transaction_id: transactionId,
+            payment_status: PAYMENT_STATUS.REFUNDED,
+            refund_status: REFUND_STATUS.SUCCEEDED,
+            refund_amount: roundCurrency(Math.max(0, toNumber(decoded?.amount, linkedOrder.total_amount))),
+            refunded_at: new Date(),
+            updated_at: new Date(),
+          },
+          select: orderPaymentStateSelect,
+        });
+
+        const updatedPending = await tx.pendingPayment.update({
+          where: { id: pendingPayment.id },
+          data: {
+            provider_status: String(decoded?.status || '') || null,
+            transaction_id: transactionId,
+            payment_status: PAYMENT_STATUS.REFUNDED,
+            status: PAYMENT_STATUS.REFUNDED,
+            refunded_at: new Date(),
+            refund_amount: roundCurrency(Math.max(0, toNumber(decoded?.amount, linkedOrder.total_amount))),
+            refund_status: REFUND_STATUS.SUCCEEDED,
+            order_id: updatedOrder.id,
+          },
+        });
+
+        await recordPaymentLog({
+          tx,
+          orderId: updatedOrder.id,
+          pendingPaymentId: updatedPending.id,
+          provider: ONLINE_PAYMENT_PROVIDER,
+          action: 'refund_webhook',
+          status: PAYMENT_STATUS.REFUNDED,
+          amount: updatedOrder.refund_amount,
+          transactionId,
+          message: 'Провайдер підтвердив повернення коштів',
+          metadata: decoded,
+        });
+
+        return { createdOrder: updatedOrder, pendingPayment: updatedPending };
+      }
+
+      if (linkedOrder && providerPaymentStatus === PAYMENT_STATUS.FAILED && normalizeRefundStatus(linkedOrder.refund_status) === REFUND_STATUS.PENDING) {
+        const updatedOrder = await tx.order.update({
+          where: { id: linkedOrder.id },
+          data: {
+            status: ORDER_STATUS_ERROR,
+            payment_status: PAYMENT_STATUS.REFUND_FAILED,
+            refund_status: REFUND_STATUS.FAILED,
+            updated_at: new Date(),
+          },
+          select: orderPaymentStateSelect,
+        });
+
+        const updatedPending = await tx.pendingPayment.update({
+          where: { id: pendingPayment.id },
+          data: {
+            provider_status: String(decoded?.status || '') || null,
+            transaction_id: transactionId,
+            payment_status: PAYMENT_STATUS.REFUND_FAILED,
+            status: PAYMENT_STATUS.FAILED,
+            refund_status: REFUND_STATUS.FAILED,
+            order_id: updatedOrder.id,
+          },
+        });
+
+        await recordPaymentLog({
+          tx,
+          orderId: updatedOrder.id,
+          pendingPaymentId: updatedPending.id,
+          provider: ONLINE_PAYMENT_PROVIDER,
+          action: 'refund_webhook',
+          status: PAYMENT_STATUS.REFUND_FAILED,
+          amount: updatedOrder.refund_amount ?? updatedOrder.total_amount,
+          transactionId,
+          message: 'Провайдер повідомив про помилку повернення коштів',
+          metadata: decoded,
+        });
+
+        return { createdOrder: updatedOrder, pendingPayment: updatedPending };
+      }
+
+      if (paymentState === PAYMENT_STATE_PENDING) {
+        const updatedPending = await tx.pendingPayment.update({
+          where: { id: pendingPayment.id },
+          data: {
+            provider_status: String(decoded?.status || '') || null,
+            transaction_id: transactionId,
+            payment_status: providerPaymentStatus,
+            status: PAYMENT_STATE_PENDING,
+          },
+        });
+
+        await recordPaymentLog({
+          tx,
+          pendingPaymentId: updatedPending.id,
+          provider: ONLINE_PAYMENT_PROVIDER,
+          action: 'payment_webhook',
+          status: PAYMENT_STATUS.PENDING,
+          amount: updatedPending.total_amount,
+          transactionId,
+          message: 'Платіж ще очікує підтвердження провайдера',
+          metadata: decoded,
+        });
+
+        return { createdOrder: null, pendingPayment: updatedPending };
+      }
+
+      if (paymentState === PAYMENT_STATE_FAILED || paymentState === PAYMENT_STATE_CANCELLED) {
+        const updatedPending = await tx.pendingPayment.update({
+          where: { id: pendingPayment.id },
+          data: {
+            provider_status: String(decoded?.status || '') || null,
+            transaction_id: transactionId,
+            payment_status: providerPaymentStatus,
+            status: paymentState,
+          },
+        });
+
+        await recordPaymentLog({
+          tx,
+          pendingPaymentId: updatedPending.id,
+          provider: ONLINE_PAYMENT_PROVIDER,
+          action: 'payment_webhook',
+          status: providerPaymentStatus,
+          amount: updatedPending.total_amount,
+          transactionId,
+          message: paymentState === PAYMENT_STATE_CANCELLED ? 'Користувач скасував оплату' : 'Провайдер відхилив оплату',
+          metadata: decoded,
+        });
+
+        return { createdOrder: null, pendingPayment: updatedPending };
+      }
+
+      const existingOrder = linkedOrder;
+
+      if (existingOrder) {
+        const updatedOrder = await tx.order.update({
+          where: { id: existingOrder.id },
+          data: {
+            payment_provider: ONLINE_PAYMENT_PROVIDER,
+            transaction_id: transactionId,
+            payment_status: providerPaymentStatus,
+            paid_at: providerPaymentStatus === PAYMENT_STATUS.PAID || providerPaymentStatus === PAYMENT_STATUS.AUTHORIZED ? new Date() : existingOrder.paid_at,
+            updated_at: new Date(),
+          },
+          select: orderPaymentStateSelect,
+        });
+
+        const updatedPending = await tx.pendingPayment.update({
+          where: { id: pendingPayment.id },
+          data: {
+            status: PAYMENT_STATE_SUCCEEDED,
+            provider_status: String(decoded?.status || '') || null,
+            transaction_id: transactionId,
+            payment_status: providerPaymentStatus,
+            paid_at: new Date(),
+            order_id: updatedOrder.id,
+          },
+        });
+
+        await recordPaymentLog({
+          tx,
+          orderId: updatedOrder.id,
+          pendingPaymentId: updatedPending.id,
+          provider: ONLINE_PAYMENT_PROVIDER,
+          action: 'payment_webhook',
+          status: providerPaymentStatus,
+          amount: updatedPending.total_amount,
+          transactionId,
+          message: 'Провайдер підтвердив оплату замовлення',
+          metadata: decoded,
+        });
+
+        return { createdOrder: updatedOrder, pendingPayment: updatedPending };
+      }
+
+      const draft = hydrateDraftFromPendingPayment(pendingPayment);
+      draft.paymentProvider = ONLINE_PAYMENT_PROVIDER;
+      draft.transactionId = transactionId;
+      draft.paymentStatus = providerPaymentStatus;
+      draft.paidAt = new Date();
+      try {
+        await validateDraftStockForFulfillment(draft, tx);
+      } catch (stockError) {
+        const updatedPending = await tx.pendingPayment.update({
+          where: { id: pendingPayment.id },
+          data: {
+            status: PAYMENT_STATE_SUCCEEDED,
+            provider_status: String(decoded?.status || '') || null,
+            transaction_id: transactionId,
+            payment_status: providerPaymentStatus,
+            paid_at: new Date(),
+            refund_status: REFUND_STATUS.PENDING,
+            refund_amount: roundCurrency(Math.max(0, toNumber(pendingPayment.total_amount, 0))),
+            refund_reason: stockError?.message || 'Оплату отримано, але товару недостатньо на складі',
+          },
+        });
+
+        await recordPaymentLog({
+          tx,
+          pendingPaymentId: updatedPending.id,
+          provider: ONLINE_PAYMENT_PROVIDER,
+          action: 'payment_stock_validation_failed',
+          status: PAYMENT_STATUS.REFUND_PENDING,
+          amount: updatedPending.total_amount,
+          transactionId,
+          message: stockError?.message || 'Оплату отримано, але товару недостатньо на складі',
+          metadata: {
+            orderNumber,
+            providerStatus: decoded?.status || '',
+          },
+        });
+
+        return {
+          createdOrder: null,
+          pendingPayment: updatedPending,
+          needsManualRefund: true,
+        };
+      }
+      const createdOrder = await persistOrderFromDraft(draft, { tx, status: ORDER_STATUS_PENDING });
+      const updatedPending = await tx.pendingPayment.update({
+        where: { id: pendingPayment.id },
+        data: {
+          status: PAYMENT_STATE_SUCCEEDED,
+          provider_status: String(decoded?.status || '') || null,
+          transaction_id: transactionId,
+          payment_status: providerPaymentStatus,
+          paid_at: new Date(),
+          order_id: createdOrder.id,
+        },
+      });
+
+      await recordPaymentLog({
+        tx,
+        orderId: createdOrder.id,
+        pendingPaymentId: updatedPending.id,
+        provider: ONLINE_PAYMENT_PROVIDER,
+        action: 'payment_webhook',
+        status: providerPaymentStatus,
+        amount: updatedPending.total_amount,
+        transactionId,
+        message: 'Провайдер підтвердив оплату замовлення',
+        metadata: decoded,
+      });
+
+      return { createdOrder, pendingPayment: updatedPending };
     });
+
+    if (
+      result?.createdOrder
+      && result?.pendingPayment
+      && result.pendingPayment.status === PAYMENT_STATE_SUCCEEDED
+      && normalizeDeliveryMethodKey(result.pendingPayment.delivery_method_key || result.pendingPayment.delivery_method) === 'pickup'
+    ) {
+      notifyPickupOrderEvent({
+        actionLabel: 'Нове замовлення на самовивіз',
+        orderNumber: result.createdOrder.order_number,
+        pickupStore: result.pendingPayment.shipping_data?.city || '',
+        pickupAddress: result.pendingPayment.shipping_data?.branch || '',
+        customerName: result.pendingPayment.customer_name,
+        customerPhone: result.pendingPayment.customer_phone,
+        status: ORDER_STATUS_PENDING,
+        paymentStatus: result.createdOrder.payment_status,
+        total: result.createdOrder.total_amount,
+      }).catch(() => {});
+    }
+
+    if (result?.needsManualRefund && result?.pendingPayment) {
+      refundPendingPaymentWithoutOrder(result.pendingPayment, {
+        reason: result.pendingPayment.refund_reason || 'Оплату отримано, але товару недостатньо на складі',
+      }).catch((refundError) => {
+        console.error('[server] auto refund after stock validation failed:', refundError);
+      });
+    }
 
     return res.send('ok');
   } catch (error) {
@@ -2059,16 +5422,39 @@ app.get('/api/novaposhta/warehouses', async (req, res) => {
 });
 
 async function startServer() {
-  try {
-    await ensureFavoritesSchema();
-    await ensureOrderStatusSchema();
-    app.listen(serverPort, () => {
-      console.log(`[server] Running on http://localhost:${serverPort}`);
-    });
-  } catch (error) {
-    console.error('[server] Failed to initialize database compatibility:', error);
-    process.exit(1);
+  await ensureProductUploadsDir();
+  await ensurePhysicalStoresSeeded().catch((error) => {
+    console.error('[stores] Failed to seed physical stores:', error);
+  });
+
+  const migratedProductImages = await migrateEmbeddedProductImagesToFiles(prisma).catch((error) => {
+    console.error('[product-images] Failed to migrate embedded product images:', error);
+    return 0;
+  });
+
+  if (migratedProductImages > 0) {
+    console.log(`[product-images] Migrated ${migratedProductImages} product(s) from embedded images to files`);
   }
+
+  ensureOrderArchiveUpToDate(prisma).catch((error) => {
+    console.error('[archive] Initial archive sync failed:', error);
+  });
+
+  if (basODataSyncService.startScheduler()) {
+    console.log('[bas-odata] Scheduled sync enabled');
+  } else {
+    console.log('[bas-odata] Scheduled sync disabled or not configured');
+  }
+
+  setInterval(() => {
+    ensureOrderArchiveUpToDate(prisma).catch((error) => {
+      console.error('[archive] Scheduled archive sync failed:', error);
+    });
+  }, 6 * 60 * 60 * 1000);
+
+  app.listen(serverPort, () => {
+    console.log(`[server] Running on http://localhost:${serverPort}`);
+  });
 }
 
 startServer();
@@ -2081,3 +5467,6 @@ const shutdown = async () => {
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+
+
+

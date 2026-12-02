@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ShoppingCart,
@@ -13,6 +13,9 @@ import {
   LogOut,
   LogIn,
   Heart,
+  ChevronDown,
+  Scale,
+  Grid2x2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,13 +31,41 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/lib/AuthContext';
 import { getCartCount, subscribeToCartUpdates } from '@/lib/cart';
+import { buildCategoryShopPath, getCanonicalCategoryLabel, normalizeCategoryCollection } from '@/lib/category';
+import { fetchProductCategories, fetchProductsPage } from '@/lib/storeApi';
+import { formatUAH } from '@/lib/currency';
+import useCompare from '@/hooks/useCompare';
+
+const FALLBACK_CATALOG_CATEGORIES = ['Смартфони', 'Навушники', 'Аксесуари'];
+
+function formatCategoryLabel(category) {
+  const normalized = getCanonicalCategoryLabel(category);
+  if (!normalized) return 'Категорія';
+
+  return normalized
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
 
 export default function Layout() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, profile, isAdmin, signOut } = useAuth();
+  const { compareCount } = useCompare();
   const [cartCount, setCartCount] = useState(() => getCartCount());
   const [searchValue, setSearchValue] = useState('');
+  const [searchSuggestions, setSearchSuggestions] = useState([]);
+  const [isSearchSuggestionsOpen, setIsSearchSuggestionsOpen] = useState(false);
+  const [isLoadingSearchSuggestions, setIsLoadingSearchSuggestions] = useState(false);
+  const [catalogCategories, setCatalogCategories] = useState([]);
+  const [isLoadingCatalogCategories, setIsLoadingCatalogCategories] = useState(true);
+  const [isCatalogOpen, setIsCatalogOpen] = useState(false);
+  const [isMobileCatalogOpen, setIsMobileCatalogOpen] = useState(false);
+  const catalogMenuRef = useRef(null);
+  const searchBoxRef = useRef(null);
+  const catalogRequestIdRef = useRef(0);
 
   useEffect(() => {
     setCartCount(getCartCount());
@@ -47,16 +78,135 @@ export default function Layout() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     setSearchValue(params.get('q') || '');
-  }, [location.search]);
+    setSearchSuggestions([]);
+    setIsSearchSuggestionsOpen(false);
+    setIsCatalogOpen(false);
+    setIsMobileCatalogOpen(false);
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    const query = searchValue.trim();
+    let ignore = false;
+
+    if (query.length < 2) {
+      setSearchSuggestions([]);
+      setIsSearchSuggestionsOpen(false);
+      setIsLoadingSearchSuggestions(false);
+      return () => {
+        ignore = true;
+      };
+    }
+
+    setIsLoadingSearchSuggestions(true);
+    const timeoutId = window.setTimeout(async () => {
+      try {
+        const payload = await fetchProductsPage({ search: query, category: 'all' }, { page: 1, pageSize: 4, sort: 'popular' });
+        if (ignore) return;
+        setSearchSuggestions(payload.products || []);
+        setIsSearchSuggestionsOpen(true);
+      } catch {
+        if (!ignore) {
+          setSearchSuggestions([]);
+          setIsSearchSuggestionsOpen(false);
+        }
+      } finally {
+        if (!ignore) setIsLoadingSearchSuggestions(false);
+      }
+    }, 250);
+
+    return () => {
+      ignore = true;
+      window.clearTimeout(timeoutId);
+    };
+  }, [searchValue]);
+
+  const loadCatalogCategories = useCallback(async () => {
+    const requestId = catalogRequestIdRef.current + 1;
+    catalogRequestIdRef.current = requestId;
+    setIsLoadingCatalogCategories(true);
+
+    const isLatestRequest = () => catalogRequestIdRef.current === requestId;
+
+    const loadFallbackCategories = async () => {
+      const firstPage = await fetchProductsPage({}, { page: 1, pageSize: 12 });
+      return normalizeCategoryCollection([
+        ...FALLBACK_CATALOG_CATEGORIES,
+        ...(firstPage.products || [])
+          .map((product) => String(product.category || '').trim())
+          .filter(Boolean),
+      ]);
+    };
+
+    try {
+      const categories = await fetchProductCategories();
+      if (categories.length > 0) {
+        if (isLatestRequest()) setCatalogCategories(categories);
+        return;
+      }
+
+      const fallbackCategories = await loadFallbackCategories();
+      if (isLatestRequest()) setCatalogCategories(fallbackCategories);
+    } catch {
+      try {
+        const fallbackCategories = await loadFallbackCategories();
+        if (isLatestRequest()) setCatalogCategories(fallbackCategories);
+      } catch {
+        if (isLatestRequest()) setCatalogCategories(FALLBACK_CATALOG_CATEGORIES);
+      }
+    } finally {
+      if (isLatestRequest()) setIsLoadingCatalogCategories(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadCatalogCategories();
+    window.addEventListener('mobi-luks:categories-updated', loadCatalogCategories);
+    return () => {
+      catalogRequestIdRef.current += 1;
+      window.removeEventListener('mobi-luks:categories-updated', loadCatalogCategories);
+    };
+  }, [loadCatalogCategories]);
+
+  useEffect(() => {
+    function handleOutsideClick(event) {
+      if (!catalogMenuRef.current?.contains(event.target)) {
+        setIsCatalogOpen(false);
+      }
+      if (!searchBoxRef.current?.contains(event.target)) {
+        setIsSearchSuggestionsOpen(false);
+      }
+    }
+
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const catalogItems = useMemo(
+    () => normalizeCategoryCollection(catalogCategories).map((category) => ({ value: category, label: formatCategoryLabel(category) })),
+    [catalogCategories],
+  );
 
   const submitSearch = (event) => {
     event.preventDefault();
     const query = searchValue.trim();
     if (query) {
+      setIsSearchSuggestionsOpen(false);
       navigate(`/shop?q=${encodeURIComponent(query)}`);
       return;
     }
+    setIsSearchSuggestionsOpen(false);
     navigate('/shop');
+  };
+
+  const toggleCatalogMenu = () => {
+    setIsCatalogOpen((current) => {
+      if (!current) loadCatalogCategories();
+      return !current;
+    });
+  };
+
+  const closeCatalogMenu = () => {
+    setIsCatalogOpen(false);
   };
 
   return (
@@ -84,8 +234,8 @@ export default function Layout() {
       </div>
 
       <header className="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-zinc-200">
-        <div className="container mx-auto px-4 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-4 md:hidden">
+        <div className="container mx-auto px-6 md:px-7 xl:px-9 h-16 flex items-center gap-4">
+          <div className="flex items-center gap-4 md:hidden shrink-0">
             <Sheet>
               <SheetTrigger render={<Button variant="ghost" size="icon" className="-ml-2" />}>
                 <Menu className="w-5 h-5" />
@@ -95,14 +245,53 @@ export default function Layout() {
                   <Link to="/" className="hover:text-orange-600">
                     Головна
                   </Link>
-                  <Link to="/shop/smartphones" className="hover:text-orange-600">
-                    Смартфони
-                  </Link>
-                  <Link to="/shop/accessories" className="hover:text-orange-600">
-                    Аксесуари
+
+                  <button
+                    type="button"
+                    onClick={() => setIsMobileCatalogOpen((current) => !current)}
+                    className="flex items-center justify-between rounded-2xl border border-orange-200 px-4 py-3 text-left text-zinc-900 hover:border-orange-400 hover:text-orange-600"
+                  >
+                    <span className="flex items-center gap-3">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 text-orange-500">
+                        <Grid2x2 className="w-4 h-4" />
+                      </span>
+                      <span>Каталог товарів</span>
+                    </span>
+                    <ChevronDown className={`w-4 h-4 transition-transform ${isMobileCatalogOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {isMobileCatalogOpen ? (
+                    <div className="ml-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3 text-base space-y-2">
+                      {isLoadingCatalogCategories ? (
+                        <p className="text-sm text-zinc-500">Категорії завантажуються...</p>
+                      ) : catalogItems.length === 0 ? (
+                        <p className="text-sm text-zinc-500">Категорії поки недоступні</p>
+                      ) : (
+                        catalogItems.map((item) => (
+                          <Link
+                            key={item.value}
+                            to={buildCategoryShopPath(item.value)}
+                            onClick={() => setIsMobileCatalogOpen(false)}
+                            className="block hover:text-orange-600"
+                          >
+                            {item.label}
+                          </Link>
+                        ))
+                      )}
+                    </div>
+                  ) : null}
+
+                  <Link to="/shop" className="hover:text-orange-600">
+                    Всі товари
                   </Link>
                   <Link to="/favorites" className="hover:text-orange-600">
                     Обране
+                  </Link>
+                  <Link to="/compare" className="hover:text-orange-600">
+                    Порівняння
+                  </Link>
+                  <Link to="/stores-products" className="hover:text-orange-600">
+                    Товари в магазинах
                   </Link>
                   <div className="h-px bg-zinc-200 my-2" />
                   <Link to="/account" className="text-base text-zinc-600">
@@ -127,20 +316,71 @@ export default function Layout() {
             </Sheet>
           </div>
 
-          <Link to="/" className="flex items-center gap-2">
-            <div className="bg-orange-500 text-white p-1.5 rounded-lg">
-              <Smartphone className="w-5 h-5" />
-            </div>
-            <span className="text-xl font-bold tracking-tight">Mobi-Luks</span>
-          </Link>
+        <Link to="/" className="flex items-center gap-3 shrink-0">
+          <div className="bg-orange-500 text-white p-2 rounded-2xl shadow-sm shadow-orange-500/20">
+            <Smartphone className="w-5 h-5" />
+          </div>
+          <span className="text-[2rem] sm:text-[2.15rem] font-black tracking-[-0.03em] text-zinc-950 drop-shadow-[0_2px_10px_rgba(249,115,22,0.16)]">
+              Мобі-Люкс
+          </span>
+        </Link>
 
-          <nav className="hidden md:flex items-center gap-8 font-medium text-sm">
-            <Link to="/shop/smartphones" className="hover:text-orange-600 transition-colors">
-              Смартфони
-            </Link>
-            <Link to="/shop/accessories" className="hover:text-orange-600 transition-colors">
-              Аксесуари
-            </Link>
+          <nav className="hidden md:flex items-center gap-6 font-medium text-sm shrink-0">
+            <div
+              ref={catalogMenuRef}
+              className="relative"
+            >
+              <button
+                type="button"
+                aria-expanded={isCatalogOpen}
+                onClick={toggleCatalogMenu}
+                className={`inline-flex items-center gap-3 rounded-2xl border px-4 py-2.5 text-zinc-900 transition-all ${
+                  isCatalogOpen
+                    ? 'border-orange-400 text-orange-600 shadow-sm shadow-orange-500/10'
+                    : 'border-orange-200 hover:border-orange-400 hover:text-orange-600'
+                }`}
+              >
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-50 text-orange-500">
+                  <Grid2x2 className="w-4 h-4" />
+                </span>
+                <span>Каталог товарів</span>
+                <ChevronDown className={`w-4 h-4 transition-transform ${isCatalogOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              <div
+                className={`absolute left-0 top-full w-72 pt-2 transition-all duration-200 ${
+                  isCatalogOpen
+                    ? 'pointer-events-auto translate-y-0 opacity-100'
+                    : 'pointer-events-none -translate-y-1 opacity-0'
+                }`}
+              >
+                <div className="rounded-2xl border border-zinc-200 bg-white shadow-xl p-3">
+                  <div className="mb-2 px-2 text-xs font-semibold uppercase tracking-wide text-zinc-400">
+                    Реальні категорії
+                  </div>
+                  <div className="space-y-1">
+                    {isLoadingCatalogCategories ? (
+                      <div className="px-2 py-3 text-sm text-zinc-500">Категорії завантажуються...</div>
+                    ) : catalogItems.length === 0 ? (
+                      <div className="px-2 py-3 text-sm text-zinc-500">Категорії поки недоступні</div>
+                    ) : (
+                      catalogItems.map((item) => (
+                        <Link
+                          key={item.value}
+                          to={buildCategoryShopPath(item.value)}
+                          onClick={closeCatalogMenu}
+                          className="flex items-center justify-between rounded-xl px-3 py-2 text-sm hover:bg-zinc-50 hover:text-orange-600"
+                        >
+                          <span>{item.label}</span>
+                          <ChevronDown className="w-3 h-3 -rotate-90 text-zinc-400" />
+                        </Link>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <Link to="/shop" className="hover:text-orange-600 transition-colors">
               Всі товари
             </Link>
@@ -149,21 +389,82 @@ export default function Layout() {
             </Link>
           </nav>
 
-          <div className="flex items-center gap-2 md:gap-4">
-            <form onSubmit={submitSearch} className="hidden sm:flex items-center gap-2">
-              <div className="relative">
-                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <Input
-                  value={searchValue}
-                  onChange={(e) => setSearchValue(e.target.value)}
-                  placeholder="Пошук товарів..."
-                  className="h-9 w-48 lg:w-64 pl-9"
-                />
-              </div>
-              <Button type="submit" variant="outline" size="sm">
-                Знайти
-              </Button>
-            </form>
+          <Link to="/stores-products" className="hidden lg:inline-flex hover:text-orange-600 transition-colors text-sm font-medium">
+            Товари в магазинах
+          </Link>
+
+          <form onSubmit={submitSearch} ref={searchBoxRef} className="hidden sm:flex flex-[0_1_560px] items-center gap-2 min-w-0 ml-auto">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-orange-500 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Input
+                value={searchValue}
+                onChange={(event) => setSearchValue(event.target.value)}
+                onFocus={() => {
+                  if (searchValue.trim().length >= 2) setIsSearchSuggestionsOpen(true);
+                }}
+                placeholder="Пошук товарів..."
+                className="h-10 w-full rounded-2xl border-orange-100 bg-white/95 pl-9 shadow-sm"
+              />
+              {isSearchSuggestionsOpen && searchValue.trim().length >= 2 ? (
+                <div className="absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl">
+                  {isLoadingSearchSuggestions ? (
+                    <div className="px-4 py-3 text-sm text-zinc-500">Шукаємо товари...</div>
+                  ) : searchSuggestions.length > 0 ? (
+                    <div className="divide-y divide-zinc-100">
+                      {searchSuggestions.map((product) => (
+                        <Link
+                          key={product.id}
+                          to={`/product/${product.slug || product.id}`}
+                          onClick={() => setIsSearchSuggestionsOpen(false)}
+                          className="flex items-center gap-3 px-4 py-3 text-sm transition-colors hover:bg-orange-50"
+                        >
+                          <img
+                            src={product.image}
+                            alt=""
+                            loading="lazy"
+                            className="h-11 w-11 shrink-0 rounded-xl border border-zinc-100 object-contain"
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-semibold text-zinc-900">{product.name}</span>
+                            <span className="block truncate text-xs text-zinc-500">{formatCategoryLabel(product.category)}</span>
+                          </span>
+                          <span className="shrink-0 font-bold text-zinc-900">{formatUAH(product.price)}</span>
+                        </Link>
+                      ))}
+                      <button
+                        type="submit"
+                        className="w-full px-4 py-3 text-left text-sm font-semibold text-orange-600 hover:bg-orange-50"
+                      >
+                        Показати всі результати
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="px-4 py-3 text-sm text-zinc-500">Нічого не знайдено</div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          <Button type="submit" className="h-10 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white shrink-0 shadow-sm shadow-orange-500/20">
+            Знайти
+          </Button>
+          </form>
+
+          <div className="flex items-center gap-1 md:gap-2 shrink-0 ml-auto">
+            <Link to="/cart" className="relative p-2 hover:bg-zinc-100 rounded-lg transition-colors inline-flex items-center justify-center">
+              <ShoppingCart className="w-5 h-5" />
+              <Badge className="absolute top-0 right-0 h-5 min-w-5 px-1 flex items-center justify-center p-0 bg-orange-500 hover:bg-orange-600">
+                {cartCount}
+              </Badge>
+            </Link>
+
+            <Link to="/compare" className="relative p-2 hover:bg-zinc-100 rounded-lg transition-colors inline-flex items-center justify-center">
+              <Scale className="w-5 h-5" />
+              {compareCount > 0 ? (
+                <Badge className="absolute top-0 right-0 h-5 min-w-5 px-1 flex items-center justify-center p-0 bg-zinc-900 hover:bg-zinc-900">
+                  {compareCount}
+                </Badge>
+              ) : null}
+            </Link>
 
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="relative" />}>
@@ -182,6 +483,9 @@ export default function Layout() {
                     </DropdownMenuItem>
                     <DropdownMenuItem render={<Link to="/favorites" className="cursor-pointer flex w-full items-center" />}>
                       <Heart className="mr-2 h-4 w-4" /> Обране
+                    </DropdownMenuItem>
+                    <DropdownMenuItem render={<Link to="/compare" className="cursor-pointer flex w-full items-center" />}>
+                      <Scale className="mr-2 h-4 w-4" /> Порівняння
                     </DropdownMenuItem>
                     {isAdmin ? (
                       <DropdownMenuItem
@@ -208,17 +512,13 @@ export default function Layout() {
                     <DropdownMenuItem render={<Link to="/favorites" className="cursor-pointer flex w-full items-center" />}>
                       <Heart className="mr-2 h-4 w-4" /> Обране
                     </DropdownMenuItem>
+                    <DropdownMenuItem render={<Link to="/compare" className="cursor-pointer flex w-full items-center" />}>
+                      <Scale className="mr-2 h-4 w-4" /> Порівняння
+                    </DropdownMenuItem>
                   </>
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
-
-            <Link to="/cart" className="relative p-2 hover:bg-zinc-100 rounded-lg transition-colors inline-flex items-center justify-center">
-              <ShoppingCart className="w-5 h-5" />
-              <Badge className="absolute top-0 right-0 h-5 min-w-5 px-1 flex items-center justify-center p-0 bg-orange-500 hover:bg-orange-600">
-                {cartCount}
-              </Badge>
-            </Link>
           </div>
         </div>
       </header>
@@ -228,13 +528,13 @@ export default function Layout() {
       </main>
 
       <footer className="bg-zinc-950 text-zinc-400 py-12 border-t border-zinc-900">
-        <div className="container mx-auto px-4 grid grid-cols-1 md:grid-cols-4 gap-8">
+        <div className="container mx-auto px-5 md:px-6 xl:px-8 grid grid-cols-1 md:grid-cols-4 gap-8">
           <div>
             <Link to="/" className="flex items-center gap-2 text-white mb-4">
               <div className="bg-orange-500 text-white p-1.5 rounded-lg">
                 <Smartphone className="w-5 h-5" />
               </div>
-              <span className="text-xl font-bold tracking-tight">Mobi-Luks</span>
+                  <span className="text-xl font-bold tracking-tight">Мобі-Люкс</span>
             </Link>
             <p className="text-sm mb-4">Світ мобільного спілкування.</p>
             <div className="flex items-center gap-2 text-sm">
@@ -243,18 +543,20 @@ export default function Layout() {
             </div>
           </div>
           <div>
-            <h3 className="text-white font-semibold mb-4">Каталог</h3>
+            <h3 className="text-white font-semibold mb-4">Каталог товарів</h3>
             <ul className="space-y-2 text-sm">
               <li>
-                <Link to="/shop/smartphones" className="hover:text-white transition-colors">
-                  Смартфони
+                <Link to="/shop" className="hover:text-white transition-colors">
+                  Всі товари
                 </Link>
               </li>
-              <li>
-                <Link to="/shop/accessories" className="hover:text-white transition-colors">
-                  Аксесуари
-                </Link>
-              </li>
+              {catalogItems.slice(0, 4).map((item) => (
+                <li key={item.value}>
+                  <Link to={buildCategoryShopPath(item.value)} className="hover:text-white transition-colors">
+                    {item.label}
+                  </Link>
+                </li>
+              ))}
             </ul>
           </div>
           <div>
@@ -296,8 +598,8 @@ export default function Layout() {
             </div>
           </div>
         </div>
-        <div className="container mx-auto px-4 mt-12 pt-8 border-t border-zinc-800 text-sm text-center">
-          &copy; {new Date().getFullYear()} Mobi-Luks. Всі права захищені.
+        <div className="container mx-auto px-5 md:px-6 xl:px-8 mt-12 pt-8 border-t border-zinc-800 text-sm text-center">
+                &copy; {new Date().getFullYear()} Мобі-Люкс. Всі права захищені.
         </div>
       </footer>
     </div>

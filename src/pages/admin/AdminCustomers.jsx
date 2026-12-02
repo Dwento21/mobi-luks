@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Search, MoreHorizontal, Eye, Ban, Mail, Loader2 } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { toast } from 'sonner';
 import { fetchAdminCustomers } from '@/lib/storeApi';
 import { formatUAH } from '@/lib/currency';
 
@@ -22,14 +23,15 @@ export default function AdminCustomers() {
 
   useEffect(() => {
     let ignore = false;
+
     async function load() {
       setIsLoading(true);
       setError('');
       try {
         const data = await fetchAdminCustomers(searchTerm);
         if (!ignore) setCustomers(data);
-      } catch (e) {
-        if (!ignore) setError(e?.message || 'Не вдалося завантажити клієнтів');
+      } catch (nextError) {
+        if (!ignore) setError(nextError?.message || 'Не вдалося завантажити клієнтів');
       } finally {
         if (!ignore) setIsLoading(false);
       }
@@ -51,7 +53,6 @@ export default function AdminCustomers() {
           <h1 className="text-2xl font-bold text-zinc-900">Клієнти</h1>
           <p className="text-zinc-500">Управління базою клієнтів та історією покупок.</p>
         </div>
-        <Button className="bg-orange-500 hover:bg-orange-600 text-white">Експорт клієнтів</Button>
       </div>
 
       <div className="bg-white rounded-xl border border-zinc-200 shadow-sm overflow-hidden">
@@ -62,7 +63,7 @@ export default function AdminCustomers() {
               placeholder="Пошук за ім'ям, email або телефоном..."
               className="pl-9 bg-zinc-50"
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onChange={(event) => setSearchTerm(event.target.value)}
             />
           </div>
         </div>
@@ -97,7 +98,7 @@ export default function AdminCustomers() {
                           {customer.name
                             .split(' ')
                             .filter(Boolean)
-                            .map((n) => n[0])
+                            .map((part) => part[0])
                             .slice(0, 2)
                             .join('')
                             .toUpperCase()}
@@ -121,14 +122,30 @@ export default function AdminCustomers() {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuLabel>Дії</DropdownMenuLabel>
-                        <DropdownMenuItem className="cursor-pointer">
+                        <DropdownMenuItem
+                          className="cursor-pointer"
+                          onClick={() => toast.message(`Профіль клієнта: ${customer.name}`)}
+                        >
                           <Eye className="mr-2 h-4 w-4" /> Профіль клієнта
                         </DropdownMenuItem>
-                        <DropdownMenuItem className="cursor-pointer">
+                        <DropdownMenuItem
+                          className="cursor-pointer"
+                          onClick={() => {
+                            if (!customer.email) {
+                              toast.error('У клієнта немає email');
+                              return;
+                            }
+
+                            window.location.href = `mailto:${customer.email}`;
+                          }}
+                        >
                           <Mail className="mr-2 h-4 w-4" /> Написати email
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem className="cursor-pointer text-red-600 focus:text-red-600 focus:bg-red-50">
+                        <DropdownMenuItem
+                          className="cursor-pointer text-red-600 focus:text-red-600 focus:bg-red-50"
+                          onClick={() => toast.error('Блокування клієнтів поки не підтримується')}
+                        >
                           <Ban className="mr-2 h-4 w-4" /> Заблокувати
                         </DropdownMenuItem>
                       </DropdownMenuContent>

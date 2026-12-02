@@ -8,3 +8,9 @@ coverage/
 !.env.example
 
 /src/generated/prisma
+
+# Real 1C export samples (large, business data)
+/samples/
+
+# Files received from 1C exchange
+/storage/

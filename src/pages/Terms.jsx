@@ -5,7 +5,7 @@ export default function Terms() {
         <div className="bg-white border border-zinc-200 rounded-2xl p-6 sm:p-8 shadow-sm">
           <h1 className="text-3xl font-bold text-zinc-900 mb-4">Умови використання</h1>
           <p className="text-zinc-600 mb-6">
-            Ці умови регулюють використання сайту Mobi-Luks та оформлення замовлень. Продовжуючи користування сайтом,
+        Ці умови регулюють використання сайту Мобі-Люкс та оформлення замовлень. Продовжуючи користування сайтом,
             ви підтверджуєте, що ознайомились з правилами та погоджуєтесь з ними.
           </p>
 

@@ -70,7 +70,7 @@ export default function Register() {
             <Smartphone className="w-6 h-6" />
           </div>
           <h2 className="text-3xl font-bold text-zinc-900">Створити акаунт</h2>
-          <p className="mt-2 text-sm text-zinc-500">Приєднуйтесь до Mobi-Luks для швидких покупок та пропозицій</p>
+        <p className="mt-2 text-sm text-zinc-500">Приєднуйтесь до Мобі-Люкс для швидких покупок та пропозицій</p>
         </div>
 
         <form className="mt-8 space-y-6" onSubmit={handleSubmit}>

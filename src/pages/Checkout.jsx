@@ -13,7 +13,7 @@ import { clearCart, getCartItems } from '@/lib/cart';
 import { FREE_NOVA_POSHTA_THRESHOLD, calculateCartSubtotal, calculateDiscountAmount, getDeliveryCost } from '@/lib/commerce';
 import { formatUAH } from '@/lib/currency';
 import { clearAppliedPromo, getAppliedPromo, subscribeToPromoUpdates } from '@/lib/promo';
-import { createOrder } from '@/lib/storeApi';
+import { createOrder, createPaymentSession, validatePromoCode } from '@/lib/storeApi';
 import { normalizeUaPhone } from '@/lib/utils';
 
 const deliveryLabelMap = {
@@ -31,6 +31,31 @@ const paymentLabelMap = {
 };
 
 const onlinePaymentMethods = new Set(['card', 'apple_pay', 'google_pay']);
+const PENDING_PAYMENT_STORAGE_KEY = 'mobi_luks_pending_payment';
+const CHECKOUT_IDEMPOTENCY_STORAGE_KEY = 'mobi_luks_checkout_idempotency';
+
+function createCheckoutIdempotencyKey() {
+  const randomPart = typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `checkout:${randomPart}`;
+}
+
+function getOrCreateCheckoutIdempotencyKey() {
+  if (typeof window === 'undefined') return createCheckoutIdempotencyKey();
+
+  const existing = window.sessionStorage.getItem(CHECKOUT_IDEMPOTENCY_STORAGE_KEY);
+  if (existing) return existing;
+
+  const nextKey = createCheckoutIdempotencyKey();
+  window.sessionStorage.setItem(CHECKOUT_IDEMPOTENCY_STORAGE_KEY, nextKey);
+  return nextKey;
+}
+
+function clearCheckoutIdempotencyKey() {
+  if (typeof window === 'undefined') return;
+  window.sessionStorage.removeItem(CHECKOUT_IDEMPOTENCY_STORAGE_KEY);
+}
 
 const pickupStores = [
   { value: 'mobi-luks-1', name: 'Мобі Люкс 1', address: 'вул. Богуна, 1, Городенка, Івано-Франківська обл.' },
@@ -38,6 +63,14 @@ const pickupStores = [
   { value: 'oven-lux', name: 'Oven Lux', address: 'вул. Шевченка, 81, Городенка, Івано-Франківська обл.' },
   { value: 'b1', name: 'B1', address: 'вул. Ринкова, 6а, Городенка, Івано-Франківська обл.' },
 ];
+
+const courierAddressDirectory = {
+  'Городенка': ['вул. Богуна', 'вул. Шевченка', 'вул. Ринкова', 'вул. Винниченка', 'вул. Січових Стрільців'],
+  'Івано-Франківськ': ['вул. Незалежності', 'вул. Галицька', 'вул. Мазепи', 'вул. Дністровська', 'вул. Коновальця'],
+  'Коломия': ['просп. Михайла Грушевського', 'вул. Валова', 'вул. Театральна', 'вул. Січових Стрільців', 'вул. Бандери'],
+  'Чернівці': ['вул. Головна', 'вул. Руська', 'вул. Героїв Майдану', 'вул. Кобилянської', 'просп. Незалежності'],
+  'Тлумач': ['вул. Макуха', 'вул. Винниченка', 'вул. Грушевського', 'вул. Шевченка', 'вул. Петлюри'],
+};
 
 export default function Checkout() {
   const navigate = useNavigate();
@@ -49,7 +82,7 @@ export default function Checkout() {
   const [paymentMethod, setPaymentMethod] = useState('card');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [cartItems, setCartItems] = useState(() => getCartItems());
-  const [promo, setPromo] = useState(() => getAppliedPromo());
+  const [promo, setPromo] = useState(null);
 
   const [cityQuery, setCityQuery] = useState('');
   const [cityOptions, setCityOptions] = useState([]);
@@ -59,6 +92,12 @@ export default function Checkout() {
   const [isCityLoading, setIsCityLoading] = useState(false);
   const [isWarehouseLoading, setIsWarehouseLoading] = useState(false);
   const [showCitySuggestions, setShowCitySuggestions] = useState(false);
+  const [warehouseQuery, setWarehouseQuery] = useState('');
+  const [showWarehouseSuggestions, setShowWarehouseSuggestions] = useState(false);
+  const [courierCityQuery, setCourierCityQuery] = useState('');
+  const [showCourierCitySuggestions, setShowCourierCitySuggestions] = useState(false);
+  const [courierStreetQuery, setCourierStreetQuery] = useState('');
+  const [showCourierStreetSuggestions, setShowCourierStreetSuggestions] = useState(false);
 
   const [formData, setFormData] = useState({
     firstName: '',
@@ -81,9 +120,35 @@ export default function Checkout() {
   }, []);
 
   useEffect(() => {
-    return subscribeToPromoUpdates((nextPromo) => {
-      setPromo(nextPromo);
+    let ignore = false;
+
+    const syncPromo = async (nextCode) => {
+      const normalizedCode = String(nextCode || '').trim();
+
+      if (!normalizedCode) {
+        if (!ignore) setPromo(null);
+        return;
+      }
+
+      try {
+        const validatedPromo = await validatePromoCode(normalizedCode);
+        if (!ignore) setPromo(validatedPromo);
+      } catch {
+        clearAppliedPromo();
+        if (!ignore) setPromo(null);
+      }
+    };
+
+    syncPromo(getAppliedPromo()?.code || '');
+
+    const unsubscribe = subscribeToPromoUpdates((nextPromo) => {
+      syncPromo(nextPromo?.code || '');
     });
+
+    return () => {
+      ignore = true;
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -105,27 +170,72 @@ export default function Checkout() {
     setCityQuery('');
     setCityOptions([]);
     setWarehouseOptions([]);
+    setWarehouseQuery('');
     setSelectedCityRef('');
     setSelectedWarehouseRef('');
     setShowCitySuggestions(false);
+    setShowWarehouseSuggestions(false);
     setFormData((prev) => ({ ...prev, city: '', branch: '' }));
   }, [deliveryMethod]);
 
   useEffect(() => {
-    if (deliveryMethod !== 'novaposhta' || !selectedCityRef || !formData.city) return;
-    if (cityQuery.trim() === formData.city.trim()) return;
+    if (deliveryMethod !== 'courier') {
+      setCourierCityQuery('');
+      setCourierStreetQuery('');
+      setShowCourierCitySuggestions(false);
+      setShowCourierStreetSuggestions(false);
+      return;
+    }
 
-    setSelectedCityRef('');
-    setSelectedWarehouseRef('');
-    setWarehouseOptions([]);
-    setFormData((prev) => ({ ...prev, city: '', branch: '' }));
-  }, [cityQuery, deliveryMethod, formData.city, selectedCityRef]);
+    setCourierCityQuery(formData.city || '');
+    setCourierStreetQuery(formData.street || '');
+  }, [deliveryMethod, formData.city, formData.street]);
 
   const subtotal = useMemo(() => calculateCartSubtotal(cartItems), [cartItems]);
   const discountPercent = promo?.discountPercent || 0;
   const discountAmount = useMemo(() => calculateDiscountAmount(subtotal, discountPercent), [subtotal, discountPercent]);
   const deliveryCost = useMemo(() => getDeliveryCost(deliveryMethod, subtotal), [deliveryMethod, subtotal]);
   const total = useMemo(() => subtotal - discountAmount + deliveryCost, [subtotal, discountAmount, deliveryCost]);
+  const courierCityOptions = useMemo(() => Object.keys(courierAddressDirectory), []);
+  const filteredWarehouseOptions = useMemo(() => {
+    const normalizedQuery = warehouseQuery.trim().toLowerCase();
+    if (!normalizedQuery) return warehouseOptions.slice(0, 12);
+
+    return warehouseOptions
+      .filter((warehouse) => String(warehouse.name || '').toLowerCase().includes(normalizedQuery))
+      .slice(0, 12);
+  }, [warehouseOptions, warehouseQuery]);
+  const filteredCourierCities = useMemo(() => {
+    const normalizedQuery = courierCityQuery.trim().toLowerCase();
+    if (!normalizedQuery) return courierCityOptions;
+
+    return courierCityOptions.filter((city) => city.toLowerCase().includes(normalizedQuery));
+  }, [courierCityOptions, courierCityQuery]);
+  const selectedCourierCity = useMemo(
+    () => courierCityOptions.find((city) => city.toLowerCase() === courierCityQuery.trim().toLowerCase()) || '',
+    [courierCityOptions, courierCityQuery],
+  );
+  const courierStreetOptions = useMemo(
+    () => (selectedCourierCity ? (courierAddressDirectory[selectedCourierCity] || []) : []),
+    [selectedCourierCity],
+  );
+  const filteredCourierStreets = useMemo(() => {
+    const normalizedQuery = courierStreetQuery.trim().toLowerCase();
+    if (!normalizedQuery) return courierStreetOptions;
+
+    return courierStreetOptions.filter((street) => street.toLowerCase().includes(normalizedQuery));
+  }, [courierStreetOptions, courierStreetQuery]);
+
+  const savePendingPayment = (order) => {
+    if (typeof window === 'undefined') return;
+
+    window.sessionStorage.setItem(PENDING_PAYMENT_STORAGE_KEY, JSON.stringify({
+      orderId: order.orderNumber,
+      paymentMethod: paymentLabelMap[paymentMethod],
+      deliveryMethod: deliveryLabelMap[deliveryMethod],
+      date: order.createdAt || new Date().toISOString(),
+    }));
+  };
   const cashDescription = deliveryMethod === 'novaposhta' ? 'Комісія Нової Пошти 2% + 20 грн' : 'Без додаткової комісії';
   const selectedPickupStore = pickupStores.find((store) => store.value === formData.pickupStore) || pickupStores[0];
   const novaPoshtaPriceLabel = deliveryCost === 0 && deliveryMethod === 'novaposhta'
@@ -148,6 +258,8 @@ export default function Checkout() {
 
       const warehouses = Array.isArray(payload?.warehouses) ? payload.warehouses : [];
       setWarehouseOptions(warehouses);
+      setWarehouseQuery('');
+      setShowWarehouseSuggestions(false);
       setSelectedWarehouseRef('');
       setFormData((prev) => ({ ...prev, branch: '' }));
 
@@ -155,16 +267,20 @@ export default function Checkout() {
         toast.error('Для цього міста поки не знайдено відділення. Спробуйте інше місто.');
       }
     } catch (error) {
+      
+      
       toast.error(error?.message || 'Не вдалося завантажити відділення');
     } finally {
       setIsWarehouseLoading(false);
     }
   };
 
-  const searchCitiesOneLine = async (queryInput) => {
+  const searchCitiesOneLine = async (queryInput, { silent = false } = {}) => {
     const query = String(queryInput ?? cityQuery).trim();
     if (query.length < 2) {
-      toast.error('Введіть мінімум 2 символи для пошуку міста');
+      if (!silent) {
+        toast.error('Введіть мінімум 2 символи для пошуку міста');
+      }
       return;
     }
 
@@ -182,11 +298,16 @@ export default function Checkout() {
         setSelectedCityRef('');
         setSelectedWarehouseRef('');
         setWarehouseOptions([]);
+        setWarehouseQuery('');
         setFormData((prev) => ({ ...prev, city: '', branch: '' }));
-        toast.error('Міста не знайдено');
+        if (!silent) {
+          toast.error('Міста не знайдено');
+        }
       }
     } catch (error) {
-      toast.error(error?.message || 'Не вдалося завантажити міста');
+      if (!silent) {
+        toast.error(error?.message || 'Не вдалося завантажити міста');
+      }
     } finally {
       setIsCityLoading(false);
     }
@@ -199,8 +320,87 @@ export default function Checkout() {
     setShowCitySuggestions(false);
     setSelectedWarehouseRef('');
     setWarehouseOptions([]);
+    setWarehouseQuery('');
     setFormData((prev) => ({ ...prev, city: city.name || '', branch: '' }));
     loadWarehouses(city.ref);
+  };
+
+  useEffect(() => {
+    if (deliveryMethod !== 'novaposhta') return undefined;
+
+    const query = cityQuery.trim();
+    if (query.length < 2 || (selectedCityRef && query === formData.city.trim())) {
+      return undefined;
+    }
+
+    const timer = window.setTimeout(() => {
+      searchCitiesOneLine(query, { silent: true });
+    }, 300);
+
+    return () => window.clearTimeout(timer);
+  }, [cityQuery, deliveryMethod, formData.city, selectedCityRef]);
+
+  const handleNovaCityInputChange = (event) => {
+    const nextValue = event.target.value;
+    setCityQuery(nextValue);
+    setShowCitySuggestions(true);
+
+    if (selectedCityRef && nextValue.trim() !== formData.city.trim()) {
+      setSelectedCityRef('');
+      setSelectedWarehouseRef('');
+      setWarehouseOptions([]);
+      setWarehouseQuery('');
+      setFormData((prev) => ({ ...prev, city: nextValue, branch: '' }));
+      return;
+    }
+
+    setFormData((prev) => ({ ...prev, city: nextValue }));
+  };
+
+  const handleWarehouseQueryChange = (event) => {
+    const nextValue = event.target.value;
+    setWarehouseQuery(nextValue);
+    setShowWarehouseSuggestions(true);
+    setSelectedWarehouseRef('');
+    setFormData((prev) => ({ ...prev, branch: nextValue }));
+  };
+
+  const handleSelectWarehouse = (warehouse) => {
+    if (!warehouse?.ref) return;
+    setSelectedWarehouseRef(warehouse.ref);
+    setWarehouseQuery(warehouse.name || '');
+    setShowWarehouseSuggestions(false);
+    setFormData((prev) => ({ ...prev, branch: warehouse.name || '' }));
+  };
+
+  const handleCourierCityInputChange = (event) => {
+    const nextValue = event.target.value;
+    setCourierCityQuery(nextValue);
+    setShowCourierCitySuggestions(true);
+    setCourierStreetQuery('');
+    setShowCourierStreetSuggestions(false);
+    setFormData((prev) => ({ ...prev, city: nextValue, street: '' }));
+  };
+
+  const handleSelectCourierCity = (city) => {
+    setCourierCityQuery(city);
+    setShowCourierCitySuggestions(false);
+    setCourierStreetQuery('');
+    setShowCourierStreetSuggestions(true);
+    setFormData((prev) => ({ ...prev, city, street: '' }));
+  };
+
+  const handleCourierStreetInputChange = (event) => {
+    const nextValue = event.target.value;
+    setCourierStreetQuery(nextValue);
+    setShowCourierStreetSuggestions(true);
+    setFormData((prev) => ({ ...prev, street: nextValue }));
+  };
+
+  const handleSelectCourierStreet = (street) => {
+    setCourierStreetQuery(street);
+    setShowCourierStreetSuggestions(false);
+    setFormData((prev) => ({ ...prev, street }));
   };
 
   const createAccountIfNeeded = async () => {
@@ -246,7 +446,9 @@ export default function Checkout() {
     setIsSubmitting(true);
     try {
       const createdUserId = await createAccountIfNeeded();
-      const order = await createOrder({
+      const idempotencyKey = getOrCreateCheckoutIdempotencyKey();
+      const checkoutPayload = {
+        idempotencyKey,
         userId: createdUserId || user?.id || null,
         customerName: `${formData.firstName} ${formData.lastName}`.trim(),
         customerEmail: formData.email,
@@ -265,34 +467,40 @@ export default function Checkout() {
           apt: deliveryMethod === 'courier' ? formData.apt : '',
         },
         items: cartItems,
-        subtotal,
         promoCode: promo?.code || '',
-      });
+      };
 
       if (onlinePaymentMethods.has(paymentMethod)) {
-        const response = await fetch(`${paymentApiBase}/api/payments/liqpay/create-session`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ orderId: order.orderNumber, amount: order.total, paymentMethod }),
+        const paymentSession = await createPaymentSession({
+          ...checkoutPayload,
+          successUrl: `${window.location.origin}/order-success?source=liqpay`,
         });
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload?.error || 'Не вдалося створити платіж');
 
-        clearCart();
-        clearAppliedPromo();
+        if (!paymentSession?.checkoutUrl || !paymentSession?.data || !paymentSession?.signature || !paymentSession?.orderNumber) {
+          throw new Error('Не вдалося створити платіжну сесію');
+        }
+
+        savePendingPayment({
+          orderNumber: paymentSession.orderNumber,
+          createdAt: new Date().toISOString(),
+        });
+
+        toast.success('Перехід до оплати...');
 
         const form = document.createElement('form');
         form.method = 'POST';
-        form.action = payload.checkoutUrl;
+        form.action = paymentSession.checkoutUrl;
         form.style.display = 'none';
 
         const dataInput = document.createElement('input');
+        dataInput.type = 'hidden';
         dataInput.name = 'data';
-        dataInput.value = payload.data;
+        dataInput.value = paymentSession.data;
 
         const signatureInput = document.createElement('input');
+        signatureInput.type = 'hidden';
         signatureInput.name = 'signature';
-        signatureInput.value = payload.signature;
+        signatureInput.value = paymentSession.signature;
 
         form.append(dataInput, signatureInput);
         document.body.appendChild(form);
@@ -300,8 +508,14 @@ export default function Checkout() {
         return;
       }
 
+      const order = await createOrder({
+        ...checkoutPayload,
+        subtotal,
+      });
+
       clearCart();
       clearAppliedPromo();
+      clearCheckoutIdempotencyKey();
 
       navigate('/order-success', {
         state: {
@@ -312,6 +526,9 @@ export default function Checkout() {
         },
       });
     } catch (error) {
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem(PENDING_PAYMENT_STORAGE_KEY);
+      }
       toast.error(error?.message || 'Не вдалося оформити замовлення');
     } finally {
       setIsSubmitting(false);
@@ -326,7 +543,7 @@ export default function Checkout() {
             <div className="bg-orange-500 text-white p-1.5 rounded-lg">
               <Smartphone className="w-5 h-5" />
             </div>
-            <span className="text-xl font-bold tracking-tight hidden sm:block">Mobi-Luks</span>
+          <span className="text-xl font-bold tracking-tight hidden sm:block">Мобі-Люкс</span>
           </Link>
           <div className="flex items-center gap-2 text-sm font-medium text-zinc-600">
             <Lock className="w-4 h-4 text-green-600" />
@@ -385,7 +602,18 @@ export default function Checkout() {
               {deliveryMethod === 'novaposhta' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="sm:col-span-2 flex gap-2">
-                    <Input value={cityQuery} onChange={(e) => setCityQuery(e.target.value)} placeholder="Пошук міста Нової Пошти" className="h-12" />
+                    <Input
+                      value={cityQuery}
+                      onChange={handleNovaCityInputChange}
+                      onFocus={() => {
+                        if (cityOptions.length > 0) setShowCitySuggestions(true);
+                      }}
+                      onBlur={() => {
+                        window.setTimeout(() => setShowCitySuggestions(false), 150);
+                      }}
+                      placeholder="Пошук міста Нової Пошти"
+                      className="h-12"
+                    />
                     <Button type="button" variant="outline" onClick={() => searchCitiesOneLine(cityQuery)} className="h-12">Знайти</Button>
                   </div>
                   <div className="sm:col-span-2">
@@ -397,6 +625,7 @@ export default function Checkout() {
                             <button
                               key={city.ref}
                               type="button"
+                              onMouseDown={(event) => event.preventDefault()}
                               onClick={() => handleSelectCity(city)}
                               className="w-full text-left px-3 py-2 text-sm hover:bg-zinc-50 border-b border-zinc-100 last:border-b-0"
                             >
@@ -408,24 +637,39 @@ export default function Checkout() {
                     ) : null}
                   </div>
                   <div className="space-y-2 sm:col-span-2">
-                    <Label htmlFor="branch">Вибір відділення *</Label>
-                    <select
-                      id="branch"
+                    <Label htmlFor="branch-search">Відділення *</Label>
+                    <Input
+                      id="branch-search"
                       disabled={!selectedCityRef || isWarehouseLoading}
-                      className="w-full h-12 rounded-md border border-zinc-200 px-3 disabled:bg-zinc-100 disabled:text-zinc-400"
-                      value={selectedWarehouseRef}
-                      onChange={(e) => {
-                        const ref = e.target.value;
-                        const warehouse = warehouseOptions.find((item) => item.ref === ref);
-                        setSelectedWarehouseRef(ref);
-                        setFormData((prev) => ({ ...prev, branch: warehouse?.name || '' }));
+                      value={warehouseQuery}
+                      onChange={handleWarehouseQueryChange}
+                      onFocus={() => {
+                        if (selectedCityRef && warehouseOptions.length > 0) setShowWarehouseSuggestions(true);
                       }}
-                    >
-                      <option value="">Оберіть відділення</option>
-                      {warehouseOptions.map((warehouse) => (
-                        <option key={warehouse.ref} value={warehouse.ref}>{warehouse.name}</option>
-                      ))}
-                    </select>
+                      onBlur={() => {
+                        window.setTimeout(() => setShowWarehouseSuggestions(false), 150);
+                      }}
+                      placeholder={!selectedCityRef ? 'Спочатку оберіть місто' : 'Пошук відділення'}
+                      className="h-12 disabled:bg-zinc-100 disabled:text-zinc-400"
+                    />
+                    {isWarehouseLoading ? <p className="text-xs text-zinc-500">Завантажуємо відділення...</p> : null}
+                    {!isWarehouseLoading && showWarehouseSuggestions && filteredWarehouseOptions.length > 0 ? (
+                      <div className="border border-zinc-200 rounded-md overflow-hidden bg-white">
+                        <div className="max-h-56 overflow-auto">
+                          {filteredWarehouseOptions.map((warehouse) => (
+                            <button
+                              key={warehouse.ref}
+                              type="button"
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={() => handleSelectWarehouse(warehouse)}
+                              className="w-full text-left px-3 py-2 text-sm hover:bg-zinc-50 border-b border-zinc-100 last:border-b-0"
+                            >
+                              {warehouse.name}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                   <p className="sm:col-span-2 text-xs text-zinc-500">
                     Нова Пошта безкоштовна при замовленні від {formatUAH(FREE_NOVA_POSHTA_THRESHOLD)}.
@@ -435,8 +679,70 @@ export default function Checkout() {
 
               {deliveryMethod === 'courier' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-2 sm:col-span-2"><Label htmlFor="city">Місто *</Label><Input id="city" className="h-12" value={formData.city} onChange={handleInputChange} /></div>
-                  <div className="space-y-2 sm:col-span-2"><Label htmlFor="street">Вулиця *</Label><Input id="street" className="h-12" value={formData.street} onChange={handleInputChange} /></div>
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor="courier-city">Місто *</Label>
+                    <Input
+                      id="courier-city"
+                      className="h-12"
+                      value={courierCityQuery}
+                      onChange={handleCourierCityInputChange}
+                      onFocus={() => setShowCourierCitySuggestions(true)}
+                      onBlur={() => {
+                        window.setTimeout(() => setShowCourierCitySuggestions(false), 150);
+                      }}
+                      placeholder="Оберіть місто для курʼєрської доставки"
+                    />
+                    {showCourierCitySuggestions && filteredCourierCities.length > 0 ? (
+                      <div className="border border-zinc-200 rounded-md overflow-hidden bg-white">
+                        <div className="max-h-56 overflow-auto">
+                          {filteredCourierCities.map((city) => (
+                            <button
+                              key={city}
+                              type="button"
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={() => handleSelectCourierCity(city)}
+                              className="w-full text-left px-3 py-2 text-sm hover:bg-zinc-50 border-b border-zinc-100 last:border-b-0"
+                            >
+                              {city}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor="courier-street">Вулиця *</Label>
+                    <Input
+                      id="courier-street"
+                      className="h-12"
+                      value={courierStreetQuery}
+                      onChange={handleCourierStreetInputChange}
+                      onFocus={() => {
+                        if (courierStreetOptions.length > 0) setShowCourierStreetSuggestions(true);
+                      }}
+                      onBlur={() => {
+                        window.setTimeout(() => setShowCourierStreetSuggestions(false), 150);
+                      }}
+                      placeholder={selectedCourierCity ? 'Оберіть або введіть вулицю' : 'Спочатку оберіть місто'}
+                    />
+                    {showCourierStreetSuggestions && filteredCourierStreets.length > 0 ? (
+                      <div className="border border-zinc-200 rounded-md overflow-hidden bg-white">
+                        <div className="max-h-56 overflow-auto">
+                          {filteredCourierStreets.map((street) => (
+                            <button
+                              key={street}
+                              type="button"
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={() => handleSelectCourierStreet(street)}
+                              className="w-full text-left px-3 py-2 text-sm hover:bg-zinc-50 border-b border-zinc-100 last:border-b-0"
+                            >
+                              {street}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
                   <div className="space-y-2"><Label htmlFor="house">Будинок *</Label><Input id="house" className="h-12" value={formData.house} onChange={handleInputChange} /></div>
                   <div className="space-y-2"><Label htmlFor="apt">Квартира</Label><Input id="apt" className="h-12" value={formData.apt} onChange={handleInputChange} /></div>
                 </div>

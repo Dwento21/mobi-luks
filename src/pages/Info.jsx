@@ -33,12 +33,12 @@ function AboutPage() {
       <section className="relative h-[260px] md:h-[320px] overflow-hidden">
         <img
           src="https://images.unsplash.com/photo-1486401899868-0e435ed85128?auto=format&fit=crop&q=80&w=1800"
-          alt="Mobi-Luks команда і техніка"
+            alt="Мобі-Люкс команда і техніка"
           className="absolute inset-0 h-full w-full object-cover"
         />
         <div className="absolute inset-0 bg-zinc-950/60" />
         <div className="relative container mx-auto px-4 h-full flex flex-col items-center justify-center text-white text-center">
-          <h1 className="text-4xl md:text-5xl font-bold mb-3">Mobi-Luks</h1>
+              <h1 className="text-4xl md:text-5xl font-bold mb-3">Мобі-Люкс</h1>
           <p className="text-zinc-200 max-w-2xl">Ваш надійний партнер у світі смартфонів, аксесуарів та сучасної техніки.</p>
         </div>
       </section>
@@ -108,7 +108,7 @@ function AboutPage() {
           />
 
           <div>
-            <h2 className="text-3xl font-bold text-zinc-900 mb-4">Чому обирають Mobi-Luks?</h2>
+            <h2 className="text-3xl font-bold text-zinc-900 mb-4">Чому обирають Мобі-Люкс?</h2>
             <p className="text-zinc-600 mb-6">Ми не просто продаємо техніку. Ми робимо сервіс, у якому зручно купувати.</p>
             <ul className="space-y-3 text-zinc-700">
               <li className="flex items-start gap-2">

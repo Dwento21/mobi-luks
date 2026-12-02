@@ -3,7 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 
 export default function AdminRoute() {
-  const { user, isAdmin, isLoading } = useAuth();
+  const { user, profile, isLoading } = useAuth();
 
   if (isLoading) {
     return (
@@ -17,7 +17,7 @@ export default function AdminRoute() {
     return <Navigate to="/login" replace />;
   }
 
-  if (!isAdmin) {
+  if (profile?.is_admin !== true) {
     return <Navigate to="/account" replace />;
   }
 

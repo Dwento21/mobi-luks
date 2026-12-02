@@ -14,6 +14,7 @@ const pool = new Pool({
 });
 const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
+const CURRENCY = 'UAH';
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -54,6 +55,7 @@ async function seedAdminUser() {
 }
 
 async function seedProducts() {
+  // Prices in seed data are stored in Ukrainian hryvnia (UAH).
   const products = [
     {
       slug: 'samsung-galaxy-s24-ultra',
@@ -145,7 +147,7 @@ async function seedOrders() {
       order_number: 'ML-90001',
       customer_name: 'Demo Customer',
       customer_email: 'demo.customer@example.com',
-      status: 'processing',
+      status: 'В обробці',
       total_amount: 1199,
       items: iphone
         ? [
@@ -163,7 +165,7 @@ async function seedOrders() {
       order_number: 'ML-90002',
       customer_name: 'Demo Customer',
       customer_email: 'demo.customer@example.com',
-      status: 'delivered',
+      status: 'Доставлено',
       total_amount: 45,
       items: charger
         ? [
@@ -204,6 +206,7 @@ async function seedOrders() {
 }
 
 async function main() {
+  console.log(`[db:seed] Currency: ${CURRENCY}`);
   await seedAdminUser();
   await seedProducts();
   await seedOrders();

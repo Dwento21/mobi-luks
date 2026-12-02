@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { DollarSign, ShoppingCart, Users, Package, Loader2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { formatUAH } from '@/lib/currency';
-import { getOrderStatusBadgeClass } from '@/lib/orderStatus';
+import { ORDER_STATUS, getOrderStatusBadgeClass } from '@/lib/orderStatus';
 import { fetchAdminDashboardData } from '@/lib/storeApi';
 
 function getStatusBadge(status) {
@@ -13,11 +14,13 @@ function getStatusBadge(status) {
 }
 
 export default function AdminDashboard() {
+  const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [dashboard, setDashboard] = useState({
     totalRevenue: 0,
     totalOrders: 0,
+    pendingOrders: 0,
     totalCustomers: 0,
     activeProducts: 0,
     lowStockProducts: 0,
@@ -27,18 +30,20 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     let ignore = false;
+
     async function load() {
       setIsLoading(true);
       setError('');
       try {
         const data = await fetchAdminDashboardData();
         if (!ignore) setDashboard(data);
-      } catch (e) {
-        if (!ignore) setError(e?.message || 'Не вдалося завантажити дашборд');
+      } catch (nextError) {
+        if (!ignore) setError(nextError?.message || 'Не вдалося завантажити дашборд');
       } finally {
         if (!ignore) setIsLoading(false);
       }
     }
+
     load();
     return () => {
       ignore = true;
@@ -81,14 +86,17 @@ export default function AdminDashboard() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card
+          className="cursor-pointer transition-shadow hover:shadow-md"
+          onClick={() => navigate(`/admin/orders?status=${encodeURIComponent(ORDER_STATUS.PENDING)}`)}
+        >
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Замовлення</CardTitle>
+            <CardTitle className="text-sm font-medium">Замовлення в статусі очікує</CardTitle>
             <ShoppingCart className="h-4 w-4 text-zinc-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{dashboard.totalOrders}</div>
-            <p className="text-xs text-zinc-500 mt-1">Усього в системі</p>
+            <div className="text-2xl font-bold">{dashboard.pendingOrders}</div>
+            <p className="text-xs text-zinc-500 mt-1">Натисніть, щоб перейти до цієї вкладки</p>
           </CardContent>
         </Card>
 

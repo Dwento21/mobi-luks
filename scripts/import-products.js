@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import xlsx from 'xlsx';
+import { parse as parseCsv } from 'csv-parse/sync';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
@@ -84,7 +85,10 @@ function toBoolean(value, fallback = true) {
 }
 
 function toNumber(value, fallback = null) {
-  const parsed = Number(String(value ?? '').replace(',', '.').trim());
+  const text = String(value ?? '').replace(',', '.').trim();
+  if (!text) return fallback;
+
+  const parsed = Number(text);
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
@@ -112,6 +116,14 @@ function safeJsonParse(value) {
 }
 
 function normalizeCategory(value) {
+  const rawCategory = String(value || '').trim();
+  const normalizedCategory = rawCategory.toLowerCase();
+  if (!normalizedCategory) return 'Інші товари';
+  if (normalizedCategory.includes('smartphone') || normalizedCategory.includes('смартф') || normalizedCategory.includes('телефон')) return 'Смартфони';
+  if (normalizedCategory.includes('accessor') || normalizedCategory.includes('аксес')) return 'Аксесуари';
+  if (normalizedCategory.includes('headphone') || normalizedCategory.includes('навуш')) return 'Навушники';
+  return rawCategory;
+
   const category = String(value || '').trim().toLowerCase();
   if (['smartphones', 'смартфони', 'телефони'].includes(category)) return 'smartphones';
   if (['accessories', 'аксесуари', 'аксессуары'].includes(category)) return 'accessories';
@@ -240,6 +252,192 @@ function normalizeWooRows(rawRows) {
   });
 }
 
+function getRowType(row) {
+  return String(row?.Type || row?.type || '').trim().toLowerCase();
+}
+
+function getWooColor(row) {
+  const name = String(row?.Name || '').trim();
+  const match = name.match(/\((.*?),\s*[^,]+\)$/);
+  return match ? match[1].trim() : String(row?.['Attribute 2 value(s)'] || '').trim();
+}
+
+function getWooStorage(row) {
+  const name = String(row?.Name || '').trim();
+  const match = name.match(/\([^,]+,\s*(.*?)\)$/);
+  return match ? match[1].trim() : String(row?.['Attribute 1 value(s)'] || '').trim();
+}
+
+function getWooImages(row) {
+  return toStringArray(row?.Images || row?.images);
+}
+
+function normalizeColorSearchText(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[’']/g, '')
+    .replace(/[^a-zа-яіїєґ0-9]+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getColorSearchTokens(color) {
+  const token = normalizeColorSearchText(color);
+  const tokens = new Set([token]);
+
+  if (token.includes('gray') || token.includes('grey') || token.includes('сір')) {
+    tokens.add('gray');
+    tokens.add('grey');
+    tokens.add('silver');
+  }
+  if (token.includes('white') || token.includes('біл')) tokens.add('white');
+  if (token.includes('black') || token.includes('чор')) tokens.add('black');
+  if (token.includes('mint') || token.includes('мят')) tokens.add('mint');
+  if (token.includes('blue') || token.includes('син')) tokens.add('blue');
+  if (token.includes('green') || token.includes('зелен')) tokens.add('green');
+  if (token.includes('purple') || token.includes('violet') || token.includes('фіолет')) {
+    tokens.add('purple');
+    tokens.add('violet');
+  }
+  if (token.includes('gold') || token.includes('золот')) tokens.add('gold');
+  if (token.includes('red') || token.includes('черв')) tokens.add('red');
+  if (token.includes('pink') || token.includes('рож')) tokens.add('pink');
+
+  return Array.from(tokens).filter(Boolean);
+}
+
+function filterImagesByColor(images, color) {
+  const tokens = getColorSearchTokens(color);
+  if (!tokens.length) return images;
+
+  const matched = images.filter((image) => {
+    const normalizedImage = normalizeColorSearchText(image);
+    return tokens.some((token) => normalizedImage.includes(token));
+  });
+
+  return matched;
+}
+
+function getImageModelSlug(image) {
+  const filename = path.basename(String(image || ''), path.extname(String(image || '')));
+  return slugify(filename);
+}
+
+function getModelSlugCandidates(name, sku) {
+  return Array.from(new Set([
+    slugify(cleanProductName(name)),
+    slugify(sku),
+  ].filter(Boolean)));
+}
+
+function imageMatchesModel(image, modelSlug) {
+  if (!modelSlug) return false;
+
+  const imageSlug = getImageModelSlug(image);
+  if (!imageSlug.includes(modelSlug)) return false;
+
+  const afterModel = imageSlug.slice(imageSlug.indexOf(modelSlug) + modelSlug.length);
+  const disallowedSuffixes = ['-ultra', '-pro', '-plus', '-lite', '-civi', '-fold', '-flip', '-t'];
+  return !disallowedSuffixes.some((suffix) => afterModel.startsWith(suffix));
+}
+
+function filterImagesByModel(images, name, sku) {
+  const candidates = getModelSlugCandidates(name, sku);
+  if (!candidates.length) return [];
+
+  return images.filter((image) => candidates.some((candidate) => imageMatchesModel(image, candidate)));
+}
+
+function getWooPrice(row) {
+  return toNumber(row?.['Regular price'] ?? row?.price, null);
+}
+
+function getWooStock(row) {
+  return toNumber(row?.Stock ?? row?.stock ?? row?.stock_quantity ?? row?.['Stock quantity'], null);
+}
+
+function getWooInStock(row, stockQuantity = null) {
+  const raw = String(row?.['In stock?'] ?? row?.in_stock ?? row?.is_active ?? '').trim().toLowerCase();
+  if (['0', 'no', 'false', 'ні', 'немає', 'outofstock', 'out of stock'].includes(raw)) return false;
+  if (['1', 'yes', 'true', 'так', 'instock', 'in stock'].includes(raw)) return true;
+  return stockQuantity == null ? true : Number(stockQuantity) > 0;
+}
+
+function buildSpecsFromWooVariable(row) {
+  const specs = {};
+  for (let index = 3; index <= 8; index += 1) {
+    const name = String(row?.[`Attribute ${index} name`] || '').trim();
+    const value = String(row?.[`Attribute ${index} value(s)`] || '').trim();
+    if (!name || !value) continue;
+    specs[name] = value;
+  }
+  return specs;
+}
+
+function normalizeWooObjectRows(inputRows) {
+  const rows = Array.isArray(inputRows) ? inputRows : [];
+  const variableRows = rows.filter((row) => getRowType(row) === 'variable' && String(row?.SKU || '').trim());
+  const variationRows = rows.filter((row) => getRowType(row) === 'variation' && String(row?.Parent || '').trim());
+  if (!variableRows.length || !variationRows.length) return null;
+
+  const variationsByParent = new Map();
+  variationRows.forEach((row) => {
+    const parentSku = String(row.Parent || '').trim();
+    if (!variationsByParent.has(parentSku)) variationsByParent.set(parentSku, []);
+    variationsByParent.get(parentSku).push(row);
+  });
+
+  return variableRows.map((variable) => {
+    const sku = String(variable.SKU || '').trim();
+    const variableName = String(variable.Name || '').trim();
+    const variations = variationsByParent.get(sku) || [];
+    const baseImages = filterImagesByModel(getWooImages(variable), variableName, sku);
+    const variantData = variations.map((variation) => {
+      const images = filterImagesByModel(getWooImages(variation), variableName, sku);
+      const color = getWooColor(variation) || null;
+      const colorImages = filterImagesByColor(images, color);
+      const stockQuantity = getWooStock(variation);
+      const safeStockQuantity = stockQuantity == null ? 5 : Math.max(0, Math.floor(stockQuantity));
+      return {
+        sku: String(variation.SKU || '').trim() || null,
+        name: String(variation.Name || '').trim(),
+        color,
+        storage: getWooStorage(variation) || null,
+        price: getWooPrice(variation),
+        stockQuantity: safeStockQuantity,
+        inStock: getWooInStock(variation, safeStockQuantity),
+        image: colorImages[0] || null,
+        images: colorImages,
+      };
+    });
+
+    const variantPrices = variantData.map((variant) => variant.price).filter((price) => Number.isFinite(price));
+    const variantImages = variantData.flatMap((variant) => variant.images || []);
+    const allImages = Array.from(new Set([...baseImages, ...variantImages].filter(Boolean)));
+    const colors = Array.from(new Set(variantData.map((variant) => variant.color).filter(Boolean)));
+    const storageOptions = Array.from(new Set(variantData.map((variant) => variant.storage).filter(Boolean)));
+    const basePrice = getWooPrice(variable);
+
+    return {
+      SKU: sku,
+      Name: String(variable.Name || '').trim(),
+      Categories: variable.Categories || variable.category || 'Смартфони',
+      Brand: variable.Brand || variable.brand || '',
+      Description: variable.Description || variable.description || '',
+      'Short description': variable['Short description'] || '',
+      'Regular price': Number.isFinite(basePrice) ? basePrice : variantPrices.length ? Math.min(...variantPrices) : 0,
+      Images: allImages.join(', '),
+      colors: colors.join('|'),
+      storage_options: storageOptions.join('|'),
+      stock_quantity: Math.max(0, variantData.reduce((sum, variant) => sum + (Number(variant.stockQuantity) || 0), 0)),
+      specs: {
+        ...buildSpecsFromWooVariable(variable),
+        variants: variantData,
+      },
+    };
+  });
+}
+
 function buildSpecs(row) {
   const parsedSpecs = safeJsonParse(getByAliases(row, COLUMN_ALIASES.specs));
   const base = parsedSpecs ? { ...parsedSpecs } : {};
@@ -277,8 +475,8 @@ function buildSpecs(row) {
 function mapRowToProduct(row) {
   const sku = String(getByAliases(row, COLUMN_ALIASES.sku) || '').trim();
   const name = String(getByAliases(row, COLUMN_ALIASES.name) || '').trim();
-  const category = normalizeCategory(getByAliases(row, COLUMN_ALIASES.category));
-  const price = toNumber(getByAliases(row, COLUMN_ALIASES.price), NaN);
+  const category = normalizeCategory(getByAliases(row, COLUMN_ALIASES.category) || row.Categories);
+  const price = toNumber(getByAliases(row, COLUMN_ALIASES.price) || row['Regular price'], NaN);
 
   if (!sku) return { error: 'SKU is required' };
   if (!name) return { error: `Name is required for SKU ${sku}` };
@@ -289,13 +487,14 @@ function mapRowToProduct(row) {
 
   const imageUrl = String(getByAliases(row, COLUMN_ALIASES.imageUrl) || '').trim() || null;
   const images = toStringArray(getByAliases(row, COLUMN_ALIASES.images));
+  const allImages = Array.from(new Set([imageUrl, ...images].filter(Boolean)));
   const features = toStringArray(getByAliases(row, COLUMN_ALIASES.features));
   const colors = toStringArray(getByAliases(row, COLUMN_ALIASES.colors));
   const storageOptions = toStringArray(getByAliases(row, COLUMN_ALIASES.storageOptions));
   const specs = buildSpecs(row);
   const badge = String(getByAliases(row, COLUMN_ALIASES.badge) || '').trim() || null;
   const brand = String(getByAliases(row, COLUMN_ALIASES.brand) || '').trim() || null;
-  const description = String(getByAliases(row, COLUMN_ALIASES.description) || '').trim() || null;
+  const description = String(getByAliases(row, COLUMN_ALIASES.description) || row.Description || row['Short description'] || '').trim() || null;
   const rating = toNumber(getByAliases(row, COLUMN_ALIASES.rating), 0) || 0;
   const reviewsCount = Math.max(0, Math.floor(toNumber(getByAliases(row, COLUMN_ALIASES.reviewsCount), 0) || 0));
   const isActive = toBoolean(getByAliases(row, COLUMN_ALIASES.isActive), true);
@@ -317,14 +516,47 @@ function mapRowToProduct(row) {
       is_active: isActive,
       rating,
       reviews_count: reviewsCount,
-      image_url: imageUrl,
-      images: images.length ? images : imageUrl ? [imageUrl] : [],
+      image_url: allImages[0] || null,
+      images: allImages,
       badge,
       specs,
       features,
       colors,
       storage_options: storageOptions,
     },
+  };
+}
+
+function loadSourceFile(absolutePath) {
+  const extension = path.extname(absolutePath).toLowerCase();
+
+  if (extension === '.csv') {
+    const rawCsv = fs.readFileSync(absolutePath, 'utf8');
+    const rawMatrix = parseCsv(rawCsv, {
+      bom: true,
+      skip_empty_lines: true,
+      relax_column_count: true,
+    });
+
+    if (!rawMatrix.length) {
+      return { rows: [], rawMatrix: [] };
+    }
+
+    const headers = rawMatrix[0].map((value) => String(value || '').trim());
+    const rows = rawMatrix.slice(1).map((row) =>
+      Object.fromEntries(headers.map((header, index) => [header, row[index] ?? ''])),
+    );
+
+    return { rows, rawMatrix };
+  }
+
+  const workbook = xlsx.readFile(absolutePath, { cellDates: false, raw: false });
+  const firstSheet = workbook.SheetNames[0];
+  if (!firstSheet) throw new Error('No sheets found in file');
+
+  return {
+    rows: xlsx.utils.sheet_to_json(workbook.Sheets[firstSheet], { defval: '' }),
+    rawMatrix: xlsx.utils.sheet_to_json(workbook.Sheets[firstSheet], { header: 1, defval: '' }),
   };
 }
 
@@ -339,14 +571,16 @@ async function main() {
     throw new Error(`File not found: ${absolutePath}`);
   }
 
-  const workbook = xlsx.readFile(absolutePath, { cellDates: false, raw: false });
-  const firstSheet = workbook.SheetNames[0];
-  if (!firstSheet) throw new Error('No sheets found in file');
-
-  const rows = xlsx.utils.sheet_to_json(workbook.Sheets[firstSheet], { defval: '' });
+  const { rows, rawMatrix } = loadSourceFile(absolutePath);
   if (!rows.length) {
     console.log('[products:import] No rows to import.');
     return;
+  }
+
+  const structuredWooRows = normalizeWooObjectRows(rows);
+  const sourceRows = structuredWooRows || rows;
+  if (structuredWooRows) {
+    console.log(`[products:import] WooCommerce variable parser enabled. Products: ${structuredWooRows.length}, variations folded into specs.variants.`);
   }
 
   async function importRows(inputRows, rowOffset = 2) {
@@ -387,23 +621,21 @@ async function main() {
     return { created, updated, errors };
   }
 
-  let { created, updated, errors } = await importRows(rows, 2);
+  let { created, updated, errors } = await importRows(sourceRows, 2);
 
   const onlyMissingSku =
+    !structuredWooRows &&
     errors.length === rows.length &&
     errors.length > 0 &&
     errors.every((error) => error.includes('SKU is required'));
 
   if (onlyMissingSku) {
-    const rawMatrix = xlsx.utils.sheet_to_json(workbook.Sheets[firstSheet], { header: 1, defval: '' });
     const rawRows = rawMatrix
-      .map((row) => String(Array.isArray(row) ? row[0] : '').trim())
-      .filter(Boolean)
-      .map((line) => parseCsvLine(line));
+      .filter((row) => Array.isArray(row) && row.some((cell) => String(cell || '').trim()));
     const wooRows = normalizeWooRows(rawRows);
 
     if (wooRows.length) {
-      console.log(`[products:import] Fallback parser enabled (Woo rows: ${wooRows.length}).`);
+      console.log(`[products:import] WooCommerce variation parser enabled (rows: ${wooRows.length}).`);
       ({ created, updated, errors } = await importRows(wooRows, 1));
     }
   }

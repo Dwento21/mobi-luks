@@ -14,6 +14,7 @@ model User {
   created_at    DateTime @default(now()) @db.Timestamptz(6)
   updated_at    DateTime @default(now()) @db.Timestamptz(6)
   orders        Order[]
+  pending_payments PendingPayment[]
   profile       Profile?
   reset_tokens  PasswordResetToken[]
   favorites     Favorite[]
@@ -37,6 +38,7 @@ model Product {
   id              BigInt      @id @default(autoincrement())
   sku             String?     @unique
   slug            String?     @unique
+  bas_ref_key     String?     @unique
   name            String
   description     String?
   category        String      @default("other")
@@ -58,6 +60,8 @@ model Product {
   updated_at      DateTime    @default(now()) @db.Timestamptz(6)
   order_items     OrderItem[]
   favorites       Favorite[]
+  store_inventories StoreInventory[]
+  onec_offer_stocks OneCOfferStock[]
 
   @@index([brand], map: "idx_products_brand")
   @@index([category], map: "idx_products_category")
@@ -73,6 +77,20 @@ model Order {
   customer_email         String?
   customer_phone         String?
   payment_method         String?
+  payment_provider       String?
+  transaction_id         String?
+  payment_status         String      @default("pending")
+  paid_at                DateTime?   @db.Timestamptz(6)
+  refunded_at            DateTime?   @db.Timestamptz(6)
+  refund_amount          Decimal     @default(0) @db.Decimal(12, 2)
+  refund_status          String      @default("none")
+  refund_reason          String?
+  telegram_chat_id       String?
+  telegram_message_id    Int?
+  exported_to_1c_at      DateTime?   @db.Timestamptz(6)
+  external_1c_id         String?
+  archived_at            DateTime?   @db.Timestamptz(6)
+  stock_restored_at      DateTime?   @db.Timestamptz(6)
   delivery_method        String?
   shipping_city          String?
   shipping_branch        String?
@@ -81,18 +99,142 @@ model Order {
   shipping_street        String?
   shipping_house         String?
   shipping_apt           String?
-  status                 String      @default("Очікує в обробці")
+  status                 String      @default("Очікує")
   total_amount           Decimal     @default(0) @db.Decimal(12, 2)
   items_count            Int         @default(0)
   created_at             DateTime    @default(now()) @db.Timestamptz(6)
   updated_at             DateTime    @default(now()) @updatedAt @db.Timestamptz(6)
   items                  OrderItem[]
+  pending_payments       PendingPayment[]
+  payment_logs           PaymentLog[]
   user                   User?       @relation(fields: [user_id], references: [id], onUpdate: NoAction)
 
   @@index([created_at(sort: Desc)], map: "idx_orders_created_at")
+  @@index([archived_at], map: "idx_orders_archived_at")
+  @@index([payment_status], map: "idx_orders_payment_status")
+  @@index([refund_status], map: "idx_orders_refund_status")
   @@index([status], map: "idx_orders_status")
   @@index([user_id], map: "idx_orders_user_id")
   @@map("orders")
+}
+
+model Store {
+  id          String           @id
+  external_ref_key String?     @unique
+  name        String
+  address     String
+  is_active   Boolean          @default(true)
+  created_at  DateTime         @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime         @default(now()) @updatedAt @db.Timestamptz(6)
+  inventories StoreInventory[]
+  onec_offer_stocks OneCOfferStock[]
+
+  @@index([is_active], map: "idx_stores_is_active")
+  @@map("stores")
+}
+
+model StoreInventory {
+  id                  BigInt    @id @default(autoincrement())
+  store_id            String
+  product_id          BigInt
+  stock_quantity      Int       @default(0)
+  external_product_id String?
+  external_updated_at DateTime? @db.Timestamptz(6)
+  created_at          DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  store               Store     @relation(fields: [store_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  product             Product   @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([store_id, product_id], map: "store_inventories_store_id_product_id_key")
+  @@index([product_id], map: "idx_store_inventories_product_id")
+  @@index([store_id, stock_quantity], map: "idx_store_inventories_store_stock")
+  @@map("store_inventories")
+}
+
+/// Залишки та ціни за пропозиціями 1С (товар + характеристика, напр. IMEI) по магазинах.
+/// З цієї таблиці перераховуються StoreInventory та Product.stock_quantity / price.
+model OneCOfferStock {
+  offer_ref  String
+  store_id   String
+  product_id BigInt
+  quantity   Int      @default(0)
+  price      Decimal  @default(0) @db.Decimal(12, 2)
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+  store      Store    @relation(fields: [store_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  product    Product  @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([offer_ref, store_id])
+  @@index([product_id], map: "idx_onec_offer_stocks_product_id")
+  @@index([updated_at], map: "idx_onec_offer_stocks_updated_at")
+  @@map("onec_offer_stocks")
+}
+
+model PendingPayment {
+  id                 BigInt    @id @default(autoincrement())
+  order_number       String    @unique
+  user_id            String?   @db.Uuid
+  customer_name      String?
+  customer_email     String?
+  customer_phone     String?
+  payment_method     String?
+  payment_method_key String?
+  request_hash       String?
+  delivery_method    String?
+  delivery_method_key String?
+  shipping_data      Json?
+  items_data         Json
+  promo_code         String?
+  subtotal_amount    Decimal   @default(0) @db.Decimal(12, 2)
+  discount_amount    Decimal   @default(0) @db.Decimal(12, 2)
+  delivery_cost      Decimal   @default(0) @db.Decimal(12, 2)
+  total_amount       Decimal   @default(0) @db.Decimal(12, 2)
+  items_count        Int       @default(0)
+  provider           String    @default("liqpay")
+  transaction_id     String?
+  provider_status    String?
+  payment_status     String    @default("pending")
+  status             String    @default("pending")
+  paid_at            DateTime? @db.Timestamptz(6)
+  refunded_at        DateTime? @db.Timestamptz(6)
+  refund_amount      Decimal   @default(0) @db.Decimal(12, 2)
+  refund_status      String    @default("none")
+  refund_reason      String?
+  order_id           BigInt?
+  created_at         DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  user               User?     @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+  order              Order?    @relation(fields: [order_id], references: [id], onUpdate: NoAction)
+  payment_logs       PaymentLog[]
+
+  @@index([payment_status], map: "idx_pending_payments_payment_status")
+  @@index([request_hash], map: "idx_pending_payments_request_hash")
+  @@index([status], map: "idx_pending_payments_status")
+  @@index([user_id], map: "idx_pending_payments_user_id")
+  @@index([order_id], map: "idx_pending_payments_order_id")
+  @@map("pending_payments")
+}
+
+model PaymentLog {
+  id                 BigInt          @id @default(autoincrement())
+  order_id           BigInt?
+  pending_payment_id BigInt?
+  provider           String?
+  action             String
+  status             String
+  amount             Decimal?        @db.Decimal(12, 2)
+  transaction_id     String?
+  reason             String?
+  message            String?
+  metadata           Json?
+  created_at         DateTime        @default(now()) @db.Timestamptz(6)
+  order              Order?          @relation(fields: [order_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  pending_payment    PendingPayment? @relation(fields: [pending_payment_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([order_id], map: "idx_payment_logs_order_id")
+  @@index([pending_payment_id], map: "idx_payment_logs_pending_payment_id")
+  @@index([provider], map: "idx_payment_logs_provider")
+  @@index([status], map: "idx_payment_logs_status")
+  @@map("payment_logs")
 }
 
 model OrderItem {
@@ -153,3 +295,4 @@ model Favorite {
   @@index([user_id], map: "idx_favorites_user_id")
   @@map("favorites")
 }
+

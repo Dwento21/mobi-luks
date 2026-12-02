@@ -1,6 +1,9 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { API_BASE } from '@/lib/storeApi';
 
+const CSRF_COOKIE_NAME = 'mobi_luks_csrf';
+const CSRF_HEADER_NAME = 'X-CSRF-Token';
+
 const AuthContext = createContext({
   session: null,
   user: null,
@@ -15,9 +18,25 @@ const AuthContext = createContext({
 });
 
 async function authFetch(path, { method = 'GET', body } = {}) {
+  const normalizedMethod = String(method || 'GET').toUpperCase();
+  const headers = { 'Content-Type': 'application/json' };
+  const csrfToken = typeof document !== 'undefined'
+    ? decodeURIComponent(
+        (document.cookie
+          .split(';')
+          .map((chunk) => chunk.trim())
+          .find((chunk) => chunk.startsWith(`${CSRF_COOKIE_NAME}=`))
+          ?.slice(CSRF_COOKIE_NAME.length + 1)) || '',
+      )
+    : '';
+
+  if (csrfToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(normalizedMethod)) {
+    headers[CSRF_HEADER_NAME] = csrfToken;
+  }
+
   const response = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
+    method: normalizedMethod,
+    headers,
     credentials: 'include',
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -106,7 +125,7 @@ export const AuthProvider = ({ children }) => {
     clearAuthState();
   };
 
-  const isAdmin = useMemo(() => profile?.is_admin === true || user?.isAdmin === true, [profile, user]);
+  const isAdmin = useMemo(() => profile?.is_admin === true, [profile]);
 
   return (
     <AuthContext.Provider value={{ session, user, profile, isAdmin, signIn, signUp, signOut, isLoading, refreshSession, applyAuthPayload }}>

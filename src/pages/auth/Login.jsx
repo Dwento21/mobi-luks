@@ -37,7 +37,7 @@ export default function Login() {
             <Smartphone className="w-6 h-6" />
           </div>
           <h2 className="text-3xl font-bold text-zinc-900">З поверненням</h2>
-          <p className="mt-2 text-sm text-zinc-500">Увійдіть до свого облікового запису Mobi-Luks</p>
+        <p className="mt-2 text-sm text-zinc-500">Увійдіть до свого облікового запису Мобі-Люкс</p>
         </div>
 
         <form className="mt-8 space-y-6" onSubmit={handleSubmit}>

@@ -8,8 +8,34 @@ import { Badge } from '@/components/ui/badge';
 import { useAuth } from '@/lib/AuthContext';
 import { addToCart } from '@/lib/cart';
 import { formatUAH } from '@/lib/currency';
+import { getFavoriteVariant } from '@/lib/favorites';
 import { fetchFavorites, fetchProducts } from '@/lib/storeApi';
 import useFavorites from '@/hooks/useFavorites';
+
+function applyPreferredVariant(product) {
+  const preferred = getFavoriteVariant(product.id);
+  const variants = Array.isArray(product?.specs?.variants) ? product.specs.variants : [];
+  const matchedVariant = preferred
+    ? variants.find((variant) =>
+        (preferred.sku && variant?.sku === preferred.sku) ||
+        (variant?.color === preferred.color && variant?.storage === preferred.storage),
+      ) || preferred
+    : null;
+
+  if (!matchedVariant) return product;
+
+  return {
+    ...product,
+    name: matchedVariant.name || product.name,
+    productName: product.name,
+    price: matchedVariant.price == null ? product.price : Number(matchedVariant.price),
+    image: matchedVariant.image || product.image,
+    variantSku: matchedVariant.sku || null,
+    variantName: matchedVariant.name || product.name,
+    selectedColor: matchedVariant.color || null,
+    selectedStorage: matchedVariant.storage || null,
+  };
+}
 
 export default function Favorites() {
   const { user } = useAuth();
@@ -52,7 +78,7 @@ export default function Favorites() {
     return allProducts.filter((product) => set.has(Number(product.id)));
   }, [allProducts, favoriteIds, isAuthorized]);
 
-  const items = isAuthorized ? authFavoriteProducts : guestFavorites;
+  const items = (isAuthorized ? authFavoriteProducts : guestFavorites).map(applyPreferredVariant);
 
   const removeFromFavorites = async (product) => {
     try {
@@ -114,29 +140,40 @@ export default function Favorites() {
           </Link>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4 sm:gap-5">
           {items.map((product) => (
-            <Card key={product.id} className="border-zinc-200 overflow-hidden">
-              <Link to={`/product/${product.id}`} className="block aspect-square bg-zinc-50 p-5">
+            <Card key={product.id} className="group border-zinc-200 overflow-hidden hover:shadow-lg transition-shadow">
+              <Link to={`/product/${product.id}`} className="block aspect-[4/5] bg-zinc-50 p-4">
                 <img
                   src={product.image}
                   alt={product.name}
-                  className="w-full h-full object-contain mix-blend-multiply"
+                  className="product-image-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-300"
                 />
               </Link>
-              <CardContent className="p-5">
-                {product.badge ? <Badge className="mb-3 bg-red-500 text-white">{product.badge}</Badge> : null}
-                <Link to={`/product/${product.id}`} className="block font-semibold text-zinc-900 hover:text-blue-600 mb-2">
+              <CardContent className="p-4">
+                {product.badge ? <Badge className="mb-2 bg-red-500 text-white">{product.badge}</Badge> : null}
+                <Link to={`/product/${product.id}`} className="block min-h-11 font-medium text-zinc-900 hover:text-orange-600 line-clamp-2">
                   {product.name}
                 </Link>
-                <div className="text-xl font-bold text-zinc-900 mb-4">{formatUAH(product.price)}</div>
+                {(product.selectedColor || product.selectedStorage) ? (
+                  <div className="mt-2 text-xs text-zinc-500">
+                    {[product.selectedColor, product.selectedStorage].filter(Boolean).join(' / ')}
+                  </div>
+                ) : null}
+                <div className="mt-4 mb-4 text-lg font-bold text-zinc-900">{formatUAH(product.price)}</div>
 
                 <div className="flex items-center gap-2">
                   <Button
                     type="button"
+                    size="sm"
                     className="flex-1 bg-zinc-900 hover:bg-zinc-700 text-white"
                     onClick={() => {
-                      addToCart(product);
+                      addToCart(product, {
+                        color: product.selectedColor || null,
+                        storage: product.selectedStorage || null,
+                        variantSku: product.variantSku || null,
+                        variantName: product.variantName || product.name,
+                      });
                       toast.success(`${product.name} додано в кошик`);
                     }}
                   >
@@ -145,6 +182,7 @@ export default function Favorites() {
                   </Button>
                   <Button
                     type="button"
+                    size="icon"
                     variant={isFavorite(product.id) ? 'default' : 'outline'}
                     className={isFavorite(product.id) ? 'bg-red-500 hover:bg-red-600 text-white' : ''}
                     onClick={() => removeFromFavorites(product)}
