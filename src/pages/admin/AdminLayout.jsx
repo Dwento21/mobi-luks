@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Outlet, NavLink } from 'react-router-dom';
-import { LayoutDashboard, ShoppingCart, Users, Package, BarChart3, Settings, LogOut, Bell, Loader2, Store } from 'lucide-react';
+import { LayoutDashboard, ShoppingCart, Users, Package, BarChart3, Settings, LogOut, Bell, Loader2, Store, MessageSquare } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -20,6 +20,7 @@ export default function AdminLayout() {
     { to: '/admin/orders', icon: ShoppingCart, label: 'Замовлення' },
     { to: '/admin/customers', icon: Users, label: 'Клієнти' },
     { to: '/admin/products', icon: Package, label: 'Каталог товару' },
+    { to: '/admin/reviews', icon: MessageSquare, label: 'Відгуки' },
     { to: '/admin/analytics', icon: BarChart3, label: 'Аналітика' },
     { to: '/admin/settings', icon: Settings, label: 'Налаштування' },
   ];

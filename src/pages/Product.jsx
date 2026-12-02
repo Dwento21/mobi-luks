@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ShieldCheck, Truck, Star, Check, ChevronLeft, ChevronRight, Loader2, Heart, Scale } from 'lucide-react';
+import { ShieldCheck, Truck, Star, Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Heart, Scale } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -50,6 +50,29 @@ const SPEC_LABELS = {
   connection: 'Підключення',
 };
 const SPEC_ORDER = Object.keys(SPEC_LABELS);
+
+// Розділи таблиці характеристик (як у Розетці); ключі поза списком потрапляють в «Інше»
+const SPEC_GROUPS = [
+  ['Загальне', ['model', 'year', 'type', 'os', 'warranty']],
+  ['Дисплей', ['screen', 'display_type', 'resolution', 'refresh_rate', 'glass']],
+  ['Процесор і памʼять', ['processor', 'ram', 'storage', 'memory_card']],
+  ['Камери', ['camera', 'front_camera']],
+  ['Акумулятор', ['battery', 'fast_charging', 'charging_power']],
+  ['Звʼязок та інтерфейси', ['sim', 'network', 'fiveg', 'nfc', 'wifi', 'bluetooth', 'usb']],
+  ['Корпус', ['biometrics', 'protection', 'body_material', 'dimensions', 'weight']],
+];
+
+function groupedSpecEntries(specs) {
+  const entries = orderedSpecEntries(specs);
+  const used = new Set();
+  const groups = SPEC_GROUPS.map(([title, keys]) => {
+    const rows = entries.filter(([key]) => keys.includes(key));
+    rows.forEach(([key]) => used.add(key));
+    return { title, rows };
+  });
+  groups.push({ title: 'Інше', rows: entries.filter(([key]) => !used.has(key)) });
+  return groups.filter((group) => group.rows.length);
+}
 
 function formatSpecKey(key) {
   return SPEC_LABELS[key] || key;
@@ -230,6 +253,7 @@ export default function Product() {
   const [reviewData, setReviewData] = useState({ reviews: [], count: 0, average: 0 });
   const [reviewForm, setReviewForm] = useState({ name: '', rating: 5, text: '' });
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [specsExpanded, setSpecsExpanded] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -590,6 +614,8 @@ export default function Product() {
     );
   }
 
+  const specGroups = groupedSpecEntries(product.specs);
+  const canCollapseSpecs = specGroups.reduce((sum, group) => sum + group.rows.length, 0) > 7;
   const ratingValue = reviewData.count ? reviewData.average : Number(product.rating || 0);
   const ratingCount = reviewData.count || product.reviews || 0;
   const optionButtonClass = (selected, available) => `px-3.5 py-1.5 rounded-lg border text-sm font-medium transition-all ${
@@ -859,16 +885,48 @@ export default function Product() {
           <div className="text-zinc-700 leading-relaxed">{renderDescriptionContent(product.description)}</div>
         </section>
 
-        <section id="specs" className="scroll-mt-24 mb-12">
+        <section id="specs" className="scroll-mt-24 mb-12 lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10">
           <h2 className="text-2xl font-bold text-zinc-900 mb-5">Характеристики</h2>
-          {orderedSpecEntries(product.specs).length ? (
-            <div className="border rounded-xl overflow-hidden">
-              {orderedSpecEntries(product.specs).map(([key, value], idx) => (
-                <div key={key} className={`flex flex-col sm:flex-row sm:items-center px-4 py-3 ${idx % 2 === 0 ? 'bg-zinc-50' : 'bg-white'}`}>
-                  <span className="w-56 shrink-0 font-medium text-zinc-900">{formatSpecKey(key)}</span>
-                  <span className="text-zinc-600">{String(value)}</span>
-                </div>
-              ))}
+          {specGroups.length ? (
+            <div>
+              {/* згорнуто до кількох рядків з плавним затуханням; «Усі характеристики» розгортає повністю */}
+              <div
+                className={canCollapseSpecs && !specsExpanded ? 'max-h-[340px] overflow-hidden' : ''}
+                style={canCollapseSpecs && !specsExpanded ? { maskImage: 'linear-gradient(to bottom, #000 65%, transparent)', WebkitMaskImage: 'linear-gradient(to bottom, #000 65%, transparent)' } : undefined}
+              >
+                {specGroups.map((group) => (
+                  <div key={group.title} className="mb-6 last:mb-0">
+                    <h3 className="mb-3 text-lg font-bold text-zinc-900">{group.title}</h3>
+                    <dl className="space-y-2.5">
+                      {group.rows.map(([key, value]) => (
+                        <div key={key} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-end gap-4 text-[15px]">
+                          <dt className="flex items-end gap-2 text-zinc-600">
+                            <span className="shrink-0">{formatSpecKey(key)}</span>
+                            <span className="mb-1 flex-1 border-b border-dotted border-zinc-300" aria-hidden="true" />
+                          </dt>
+                          <dd className="text-zinc-900">{String(value)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                ))}
+              </div>
+              {canCollapseSpecs ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (specsExpanded) scrollToSection('specs');
+                    setSpecsExpanded((value) => !value);
+                  }}
+                  className="mt-3 flex items-center gap-1 font-semibold text-orange-600 hover:text-orange-700"
+                >
+                  {specsExpanded ? 'Згорнути' : 'Усі характеристики'}
+                  <ChevronDown className={`h-4 w-4 transition-transform ${specsExpanded ? 'rotate-180' : ''}`} />
+                </button>
+              ) : null}
+              <p className="mt-6 text-xs text-zinc-400">
+                Характеристики та комплектація можуть змінюватися виробником без повідомлення. Обʼєм доступної памʼяті залежить від встановленого ПЗ.
+              </p>
             </div>
           ) : (
             <p className="text-zinc-500">Характеристики поки не заповнені.</p>

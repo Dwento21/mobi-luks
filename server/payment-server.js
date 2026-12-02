@@ -3533,6 +3533,85 @@ app.post('/api/products/:productId/reviews', reviewSubmitRateLimit, requireCsrf,
   }
 });
 
+// --- Модерація відгуків (адмінка) ---
+const REVIEW_STATUSES = ['pending', 'published', 'rejected'];
+
+// рейтинг і кількість відгуків у картці товару рахуються лише зі схвалених відгуків
+async function refreshProductRating(productId) {
+  const stats = await prisma.productReview.aggregate({
+    where: { product_id: productId, status: 'published' },
+    _avg: { rating: true },
+    _count: { _all: true },
+  });
+  await prisma.product.update({
+    where: { id: productId },
+    data: {
+      rating: stats._avg.rating == null ? 0 : Math.round(Number(stats._avg.rating) * 100) / 100,
+      reviews_count: stats._count._all,
+    },
+  });
+}
+
+app.get('/api/admin/reviews', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const status = String(req.query.status || 'pending').trim();
+    const where = REVIEW_STATUSES.includes(status) ? { status } : {};
+    const [reviews, counts] = await Promise.all([
+      prisma.productReview.findMany({
+        where,
+        orderBy: { created_at: 'desc' },
+        take: 200,
+        include: { product: { select: { id: true, name: true, slug: true } } },
+      }),
+      prisma.productReview.groupBy({ by: ['status'], _count: { _all: true } }),
+    ]);
+
+    return res.json(jsonSafe({
+      reviews,
+      counts: Object.fromEntries(counts.map((row) => [row.status, row._count._all])),
+    }));
+  } catch (error) {
+    console.error('[server] admin reviews list error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch reviews' });
+  }
+});
+
+app.patch('/api/admin/reviews/:reviewId', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  try {
+    const reviewId = parseProductId(req.params.reviewId);
+    const status = String(req.body?.status || '').trim();
+    if (!reviewId) return res.status(400).json({ error: 'Valid reviewId is required' });
+    if (!REVIEW_STATUSES.includes(status)) return res.status(400).json({ error: 'Invalid status' });
+
+    const existing = await prisma.productReview.findUnique({ where: { id: reviewId }, select: { product_id: true } });
+    if (!existing) return res.status(404).json({ error: 'Review not found' });
+
+    const review = await prisma.productReview.update({ where: { id: reviewId }, data: { status } });
+    await refreshProductRating(existing.product_id);
+    return res.json(jsonSafe({ review }));
+  } catch (error) {
+    console.error('[server] admin review update error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to update review' });
+  }
+});
+
+app.delete('/api/admin/reviews/:reviewId', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  try {
+    const reviewId = parseProductId(req.params.reviewId);
+    if (!reviewId) return res.status(400).json({ error: 'Valid reviewId is required' });
+
+    const existing = await prisma.productReview.findUnique({ where: { id: reviewId }, select: { product_id: true } });
+    if (!existing) return res.status(404).json({ error: 'Review not found' });
+
+    await prisma.productReview.delete({ where: { id: reviewId } });
+    await refreshProductRating(existing.product_id);
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error('[server] admin review delete error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to delete review' });
+  }
+});
+
 app.get('/api/favorites', requireAuth, async (req, res) => {
   try {
     const favorites = await prisma.favorite.findMany({
