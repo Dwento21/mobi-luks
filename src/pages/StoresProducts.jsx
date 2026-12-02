@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import PaginationControls from '@/components/PaginationControls';
 import { addToCart } from '@/lib/cart';
+import { hasProductPhoto } from '@/lib/images';
 import { formatUAH } from '@/lib/currency';
 import { fetchHomeSummary, fetchProductsInStores } from '@/lib/storeApi';
 
@@ -20,8 +21,7 @@ function keySpecs(product) {
 }
 
 function hasRealImage(product) {
-  const image = String(product?.image || '');
-  return image && !image.includes('placehold.co');
+  return hasProductPhoto(product?.image);
 }
 
 export default function StoresProducts() {

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" role="img" aria-label="Фото товару незабаром">
+  <g transform="translate(400 400)">
+    <rect x="-130" y="-230" width="260" height="460" rx="42" fill="#ffffff" stroke="#d1d5db" stroke-width="10"/>
+    <rect x="-104" y="-196" width="208" height="372" rx="18" fill="#f3f4f6"/>
+    <rect x="-32" y="-214" width="64" height="9" rx="4.5" fill="#d1d5db"/>
+    <rect x="-40" y="198" width="80" height="8" rx="4" fill="#d1d5db"/>
+    <g fill="none" stroke="#f97316" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-52 -26l24-30h56l24 30h18a14 14 0 0 1 14 14v84a14 14 0 0 1-14 14h-142a14 14 0 0 1-14-14v-84a14 14 0 0 1 14-14z" transform="translate(0 -8) scale(0.9)"/>
+      <circle cx="0" cy="22" r="26" transform="translate(0 -8) scale(0.9)"/>
+    </g>
+  </g>
+</svg>

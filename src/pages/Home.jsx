@@ -4,13 +4,13 @@ import { toast } from 'sonner';
 import { ArrowRight, ChevronLeft, ChevronRight, CreditCard, MapPin, Smartphone, Store, Truck } from 'lucide-react';
 import { fetchHomeSummary, fetchProductsPage } from '@/lib/storeApi';
 import { addToCart } from '@/lib/cart';
+import { hasProductPhoto } from '@/lib/images';
 import { formatUAH } from '@/lib/currency';
 
 const SHELF_SIZE = 12;
 
 function hasRealImage(product) {
-  const image = String(product?.image || '');
-  return image && !image.includes('placehold.co');
+  return hasProductPhoto(product?.image);
 }
 
 function ProductCard({ product }) {
