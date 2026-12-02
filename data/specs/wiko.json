@@ -1,0 +1,23 @@
+{
+  "brand": "Wiko",
+  "models": [
+    {
+      "match": "Y52",
+      "source": "https://www.gsmarena.com/wiko_y52-11679.php та технічний лист виробника (довідникові дані)",
+      "specs": {
+        "model": "Wiko Y52",
+        "screen": "5\"",
+        "resolution": "854x480 (FWVGA)",
+        "ram": "1 ГБ",
+        "storage": "16 ГБ",
+        "memory_card": "microSD",
+        "os": "Android 11 (Go Edition)",
+        "sim": "Dual SIM",
+        "usb": "micro-USB, 3.5 мм аудіороз’єм",
+        "nfc": "Ні",
+        "fiveg": "Ні"
+      },
+      "description": "Wiko Y52 — доступний смартфон на Android 11 (Go Edition) із 5-дюймовим екраном. Підтримує дві SIM-картки та карту пам’яті microSD, має 16 ГБ вбудованої пам’яті та 1 ГБ оперативної.\n\nПідходить для базових завдань: дзвінків, месенджерів, навігації та перегляду відео."
+    }
+  ]
+}

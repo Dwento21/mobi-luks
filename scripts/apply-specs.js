@@ -45,7 +45,8 @@ function parseVariant(name) {
   }
   const storageNumber = Number(match[2]);
   return {
-    ram: `${match[1]} ГБ`,
+    // у назвах Doogee/Oukitel "36/256" = реальна + віртуальна RAM, тому значення понад 24 ГБ не беремо з назви
+    ram: Number(match[1]) <= 24 ? `${match[1]} ГБ` : undefined,
     storage: storageNumber >= 1024 ? `${storageNumber / 1024} ТБ` : `${storageNumber} ГБ`,
     color: match[3]
       .replace(/\+\s*мзп|\+\s*блок\s*\d+\s*w|\bwith charger\b|\bcolor\b/gi, '') // комплектація, не колір

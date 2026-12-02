@@ -1,0 +1,29 @@
+{
+  "brand": "Doogee",
+  "models": [
+    {
+      "match": "Blade 10 Ultra Energy",
+      "source": "https://www.doogee.com/products/blade10-ultra-energy (офіційний сайт Doogee); екран і процесор: GSMArena та інші довідники",
+      "specs": {
+        "model": "Doogee Blade 10 Ultra Energy",
+        "type": "Захищений смартфон",
+        "screen": "6.56\"",
+        "display_type": "IPS",
+        "resolution": "1612x720 (HD+)",
+        "refresh_rate": "90 Гц",
+        "processor": "Unisoc T7250 (8 ядер)",
+        "ram": "8 ГБ",
+        "storage": "256 ГБ",
+        "camera": "64 Мп",
+        "front_camera": "8 Мп",
+        "battery": "6150 мА·год",
+        "fast_charging": "Так",
+        "charging_power": "18 Вт",
+        "nfc": "Так",
+        "usb": "USB Type-C",
+        "dimensions": "172.7 x 80 x 10.7"
+      },
+      "description": "Doogee Blade 10 Ultra Energy — захищений смартфон з акумулятором на 6150 мА·год і 6.56-дюймовим екраном із частотою оновлення 90 Гц. Розрахований на тих, кому потрібен телефон, що витримує складніші умови.\n\nОсновна камера має 64 Мп, фронтальна — 8 Мп. Є 256 ГБ вбудованої пам’яті, NFC, заряджання через USB Type-C потужністю 18 Вт."
+    }
+  ]
+}
