@@ -13,13 +13,15 @@ import PaginationControls from '@/components/PaginationControls';
 import {
   buildCategoryShopPath as buildCanonicalCategoryShopPath,
   getCanonicalCategoryLabel as getCanonicalCategoryDisplayLabel,
+  getCategorySemanticType,
 } from '@/lib/category';
-import { fetchProductCategories, fetchProductsPage } from '@/lib/storeApi';
+import { fetchProductCategories, fetchProductFacets, fetchProductsPage } from '@/lib/storeApi';
 import { addToCart } from '@/lib/cart';
 import { formatUAH } from '@/lib/currency';
 import useFavorites from '@/hooks/useFavorites';
 import useCompare from '@/hooks/useCompare';
-import { PRODUCT_FILTER_CONFIG, getFilterOptionLabel, normalizeFilterOptions } from '@/lib/filterConfig';
+import { getFilterOptionLabel } from '@/lib/filterConfig';
+import { useSeo } from '@/lib/seo';
 
 const SORT_OPTIONS = [
   { value: 'popular', label: 'За популярністю' },
@@ -28,39 +30,16 @@ const SORT_OPTIONS = [
   { value: 'new', label: 'Спочатку новинки' },
 ];
 
+// Фільтри лише за тим, що реально заповнено в каталозі (значення й кількість приходять з /api/products/facets)
 const SMARTPHONE_FILTER_CONFIG = [
-  { key: 'brand', label: 'Бренд' },
-  { key: 'model', label: 'Модель' },
-  { key: 'storage', label: "Пам'ять" },
-  { key: 'ram', label: "Оперативна пам'ять" },
-  { key: 'processor', label: 'Процесор' },
-  { key: 'screen', label: 'Діагональ екрана' },
-  { key: 'displayType', label: 'Тип матриці' },
-  { key: 'resolution', label: 'Роздільна здатність' },
-  { key: 'refreshRate', label: 'Частота оновлення' },
-  { key: 'camera', label: 'Камера' },
-  { key: 'battery', label: 'Батарея' },
-  { key: 'fastCharging', label: 'Швидка зарядка', isBoolean: true },
-  { key: 'nfc', label: 'NFC', isBoolean: true },
-  { key: 'fiveG', label: '5G', isBoolean: true },
-  { key: 'os', label: 'Операційна система' },
-  { key: 'year', label: 'Рік випуску' },
-  { key: 'color', label: 'Колір' },
+  { key: 'brand', label: 'Бренд', type: 'checkbox', searchable: true },
+  { key: 'storage', label: "Пам'ять", type: 'checkbox' },
+  { key: 'ram', label: "Оперативна пам'ять", type: 'checkbox' },
+  { key: 'fiveG', label: '5G', type: 'checkbox', isBoolean: true },
+  { key: 'nfc', label: 'NFC', type: 'checkbox', isBoolean: true },
 ];
 
-const ACCESSORY_FILTER_CONFIG = [
-  { key: 'type', label: 'Тип товару' },
-  { key: 'brand', label: 'Бренд' },
-  { key: 'compatibility', label: 'Сумісність' },
-  { key: 'color', label: 'Колір' },
-  { key: 'power', label: 'Потужність' },
-  { key: 'connection', label: 'Тип підключення' },
-];
-
-const GENERIC_FILTER_CONFIG = [
-  { key: 'brand', label: 'Бренд' },
-  { key: 'color', label: 'Колір' },
-];
+const BRAND_ONLY_FILTER_CONFIG = [{ key: 'brand', label: 'Бренд', type: 'checkbox', searchable: true }];
 
 const BOOLEAN_LABELS = {
   true: 'Так',
@@ -248,6 +227,10 @@ function isSmartphonesCategory(category) {
   return normalized === 'smartphones' || normalized.includes('смартфон');
 }
 
+function isPhonesCategory(category) {
+  return ['телефони', 'phones', 'кнопкові телефони'].includes(normalizeCategoryKey(category));
+}
+
 function isAccessoriesCategory(category) {
   const normalized = normalizeCategoryKey(category);
   return ['accessories', 'accessory'].includes(normalized) || normalized.includes('аксесуар');
@@ -256,6 +239,10 @@ function isAccessoriesCategory(category) {
 function getCategoryDescription(category) {
   if (isSmartphonesCategory(category)) {
     return 'Смартфони з детальними характеристиками та гнучкою фільтрацією.';
+  }
+
+  if (isPhonesCategory(category)) {
+    return 'Кнопкові телефони: прості, надійні, з довгою автономністю.';
   }
 
   if (isAccessoriesCategory(category)) {
@@ -361,9 +348,38 @@ export default function Shop({ isHomeCatalog = false }) {
 
   const categoryDescription = getCategoryDescription(activeCategory);
 
+  const categoryLabel = formatCategoryLabel(activeCategory);
+  useSeo({
+    title: searchText
+      ? `Пошук: ${searchText}`
+      : activeCategory === 'all'
+        ? 'Каталог товарів — смартфони та телефони'
+        : `${categoryLabel} — купити в інтернет-магазині`,
+    description: searchText
+      ? `Результати пошуку «${searchText}» у магазині Мобі-Люкс.`
+      : `${categoryDescription} Актуальні ціни та наявність у магазинах Мобі-Люкс.`,
+  });
+
+  // смартфони (і весь каталог) - бренд/пам'ять/RAM/5G/NFC; кнопкові телефони та решта - лише бренд
   const filterConfig = useMemo(() => {
-    return PRODUCT_FILTER_CONFIG;
-  }, []);
+    const type = getCategorySemanticType(activeCategory);
+    return activeCategory === 'all' || type === 'smartphones' ? SMARTPHONE_FILTER_CONFIG : BRAND_ONLY_FILTER_CONFIG;
+  }, [activeCategory]);
+
+  const [facets, setFacets] = useState(null);
+  useEffect(() => {
+    let ignore = false;
+    fetchProductFacets(activeCategory)
+      .then((data) => {
+        if (!ignore) setFacets(data);
+      })
+      .catch(() => {
+        if (!ignore) setFacets(null);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [activeCategory, catalogRefreshKey]);
 
   const priceBounds = useMemo(() => {
     if (!baseProducts.length) return { min: 0, max: 0 };
@@ -494,61 +510,24 @@ export default function Shop({ isHomeCatalog = false }) {
 
   const filterOptions = useMemo(() => {
     const options = {};
+    if (!facets) return options;
 
-    filterConfig.forEach((config) => {
-      const counter = new Map();
-      const staticOptions = normalizeFilterOptions(config.options || []);
-
-      baseProducts.forEach((product) => {
-        const normalized = normalizeForFilters(product);
-
-        if (config.key === 'availability') {
-          staticOptions.forEach((option) => {
-            if (productMatchesAvailability(product, option.value)) {
-              counter.set(option.value, (counter.get(option.value) || 0) + 1);
-            }
-          });
-          return;
-        }
-
-        if (staticOptions.length) {
-          staticOptions.forEach((option) => {
-            if (optionMatchesProduct(product, option.label)) {
-              counter.set(option.value, (counter.get(option.value) || 0) + 1);
-            }
-          });
-        }
-
-        if (config.isBoolean) {
-          const boolValue = normalized[config.key];
-          if (boolValue == null) return;
-
-          const key = String(boolValue);
-          counter.set(key, (counter.get(key) || 0) + 1);
-          return;
-        }
-
-        (normalized[config.key] || []).forEach((value) => {
-          const key = String(value);
-          counter.set(key, (counter.get(key) || 0) + 1);
-        });
-      });
-
-      staticOptions.forEach((option) => {
-        if (!counter.has(option.value)) counter.set(option.value, 0);
-      });
-
-      options[config.key] = [...counter.entries()]
-        .map(([value, count]) => ({
-          value,
-          label: getFilterOptionLabel(config, value),
-          count,
-        }))
-        .sort((a, b) => a.value.localeCompare(b.value, 'uk'));
+    ['brand', 'storage', 'ram'].forEach((key) => {
+      options[key] = facets[key].map((item) => ({ value: item.value, label: item.value, count: item.count }));
+    });
+    // фільтр "Так/Ні" показуємо лише коли властивість відома для більшості товарів, інакше він вводить в оману
+    ['fiveG', 'nfc'].forEach((key) => {
+      const known = facets[key].true + facets[key].false;
+      options[key] = known >= facets.total * 0.6
+        ? [
+            { value: 'true', label: 'Так', count: facets[key].true },
+            { value: 'false', label: 'Ні', count: facets[key].false },
+          ].filter((item) => item.count > 0)
+        : [];
     });
 
     return options;
-  }, [baseProducts, filterConfig]);
+  }, [facets]);
 
   const hasAnyActiveFilter = useMemo(() => {
     if (inStockOnly) return true;
@@ -859,7 +838,9 @@ export default function Shop({ isHomeCatalog = false }) {
           {[
             { key: 'category', label: 'Категорія', count: activeCategoryOptionValue === 'all' ? 0 : 1 },
             { key: 'price', label: 'Ціна, грн', count: uiPriceRange[0] !== priceBounds.min || uiPriceRange[1] !== priceBounds.max ? 1 : 0 },
-            ...filterConfig.map((config) => ({ key: config.key, label: config.label, count: (selectedFilters[config.key] || []).length })),
+            ...filterConfig
+              .filter((config) => (filterOptions[config.key] || []).length > 0)
+              .map((config) => ({ key: config.key, label: config.label, count: (selectedFilters[config.key] || []).length })),
           ].map((item) => (
             <button
               key={item.key}
@@ -961,7 +942,7 @@ export default function Shop({ isHomeCatalog = false }) {
         </div>
       </div>
 
-      {filterConfig.map((config) => (
+      {filterConfig.filter((config) => (filterOptions[config.key] || []).length > 0).map((config) => (
         <div key={config.key} className="rounded-xl border border-zinc-100 bg-white">
           <button
             type="button"
@@ -1196,7 +1177,7 @@ export default function Shop({ isHomeCatalog = false }) {
                 <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
                   {products.map((product) => (
                     <article key={product.id} className="group bg-white rounded-2xl border border-zinc-200 overflow-hidden hover:shadow-lg transition-shadow">
-                      <Link to={`/product/${product.id}`} className="block bg-zinc-50 p-3 aspect-[4/3]">
+                      <Link to={`/product/${product.slug || product.id}`} className="block bg-zinc-50 p-3 aspect-[4/3]">
                         <img
                           src={product.image}
                           alt={product.name}
@@ -1253,7 +1234,7 @@ export default function Shop({ isHomeCatalog = false }) {
                           </div>
                         </div>
 
-                        <Link to={`/product/${product.id}`} className="font-medium text-zinc-900 line-clamp-2 hover:text-blue-600">
+                        <Link to={`/product/${product.slug || product.id}`} className="font-medium text-zinc-900 line-clamp-2 hover:text-blue-600">
                           {product.name}
                         </Link>
 

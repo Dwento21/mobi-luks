@@ -11,6 +11,7 @@ import { formatUAH } from '@/lib/currency';
 import { setFavoriteVariant } from '@/lib/favorites';
 import useFavorites from '@/hooks/useFavorites';
 import useCompare from '@/hooks/useCompare';
+import { buildProductJsonLd, useSeo } from '@/lib/seo';
 
 // Підписи характеристик і порядок їх показу (невідомі ключі йдуть в кінці)
 const SPEC_LABELS = {
@@ -316,7 +317,7 @@ export default function Product() {
         ]);
         if (ignore) return;
 
-        const ownGroup = new Set((product.colorVariants || []).map((item) => String(item.id)));
+        const ownGroup = new Set((product.variants || []).map((item) => String(item.id)));
         setRelatedProducts(
           similarPayload.products
             .filter((item) => String(item.id) !== String(product.id) && !ownGroup.has(String(item.id)))
@@ -339,7 +340,7 @@ export default function Product() {
       ignore = true;
       cancelIdleCallback(idleId);
     };
-  }, [product?.category, product?.id, product?.price, product?.colorVariants]);
+  }, [product?.category, product?.id, product?.price, product?.variants]);
 
   useEffect(() => {
     if (!product?.id) return undefined;
@@ -377,6 +378,21 @@ export default function Product() {
   const scrollToSection = (id) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  const seoPrice = Number(product?.price || 0);
+  const seoRating = reviewData.count ? reviewData.average : Number(product?.rating || 0);
+  const seoRatingCount = reviewData.count || Number(product?.reviews || 0);
+  useSeo({
+    title: product ? `${product.name} — купити${seoPrice > 0 ? ` за ${formatUAH(seoPrice)}` : ''}` : '',
+    description: product
+      ? product.description || `${product.name}: характеристики, ціна та наявність у магазинах Мобі-Люкс. Самовивіз і доставка.`
+      : '',
+    image: product ? (product.images?.[0] || product.image) : '',
+    type: 'product',
+    jsonLd: product
+      ? buildProductJsonLd(product, { rating: seoRating, ratingCount: seoRatingCount, inStock: product.stock > 0 && product.inStock !== false, price: seoPrice })
+      : null,
+  });
 
   const baseImages = useMemo(() => {
     if (!product) return [];
@@ -528,7 +544,10 @@ export default function Product() {
   };
 
   const colorOptions = useMemo(() => {
-    const group = Array.isArray(product?.colorVariants) ? product.colorVariants : [];
+    const all = Array.isArray(product?.variants) ? product.variants : [];
+    const current = all.find((item) => String(item.id) === String(product?.id));
+    // перемикач кольору - лише серед варіантів із такою ж пам'яттю
+    const group = current?.memory ? all.filter((item) => item.memory === current.memory) : all;
     if (group.length > 1) {
       return group.map((item) => ({
         raw: item.color || item.slug,
@@ -555,6 +574,27 @@ export default function Product() {
     }
     return [];
   }, [availableColors, inStock, product, productStock, selectedStorage, variants]);
+
+  // перемикач пам'яті між окремими товарами 1С ("4/128", "8/256"): веде на варіант того ж кольору, якщо він є
+  const memoryOptions = useMemo(() => {
+    const all = Array.isArray(product?.variants) ? product.variants : [];
+    const current = all.find((item) => String(item.id) === String(product?.id));
+    const memories = [...new Set(all.map((item) => item.memory).filter(Boolean))];
+    if (memories.length < 2) return [];
+
+    const sortKey = (memory) => memory.split('/').map(Number).reverse();
+    return memories
+      .sort((a, b) => {
+        const [romA, ramA] = sortKey(a);
+        const [romB, ramB] = sortKey(b);
+        return romA - romB || ramA - ramB;
+      })
+      .map((memory) => {
+        const group = all.filter((item) => item.memory === memory);
+        const target = group.find((item) => isSameVariantOption(item.color, current?.color)) || group.find((item) => item.stock > 0) || group[0];
+        return { memory, label: `${memory} ГБ`, slug: target.slug, available: group.some((item) => item.stock > 0), isCurrent: memory === current?.memory };
+      });
+  }, [product]);
 
   const storageOptions = useMemo(() => {
     return availableStorage.map((storage) => {
@@ -742,7 +782,23 @@ export default function Product() {
             </div>
           ) : null}
 
-          {availableStorage.length ? (
+          {memoryOptions.length ? (
+            <div>
+              <h3 className="text-sm font-medium text-zinc-900 mb-2">Памʼять: <span className="text-zinc-500">{memoryOptions.find((option) => option.isCurrent)?.label || '—'}</span></h3>
+              <div className="flex flex-wrap gap-2">
+                {memoryOptions.map((option) => (
+                  <button
+                    key={option.memory}
+                    onClick={() => navigate(`/product/${option.slug}`)}
+                    className={optionButtonClass(option.isCurrent, option.available)}
+                    title={option.available ? '' : 'Цієї конфігурації зараз немає в наявності'}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : availableStorage.length ? (
             <div>
               <h3 className="text-sm font-medium text-zinc-900 mb-2">Памʼять: <span className="text-zinc-500">{selectedStorage || '—'}</span></h3>
               <div className="flex flex-wrap gap-2">

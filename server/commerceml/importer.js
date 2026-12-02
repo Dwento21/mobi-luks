@@ -10,6 +10,7 @@ import {
   ONEC_ROOT_GROUP_TO_CATEGORY,
   PHYSICAL_STORES,
 } from '../config/stores.js';
+import { classifyPhoneCategory } from '../../lib/category.js';
 import { recomputeAggregates } from './aggregates.js';
 import { parseImportXml, parseOffersXml } from './parser.js';
 
@@ -49,7 +50,9 @@ function describeProduct(groups, item) {
   // у CommerceML корінь - перша група ("Телефони"); в OData над нею є ще корінь "Номенклатура" без назви групи
   const meaningful = chain.filter((group) => group.name);
   const root = meaningful[0]?.name || '';
-  const category = ONEC_ROOT_GROUP_TO_CATEGORY[root.toLowerCase()] || root || 'other';
+  let category = ONEC_ROOT_GROUP_TO_CATEGORY[root.toLowerCase()] || root || 'other';
+  // у 1С смартфони й кнопкові телефони в одній групі "Телефони": на сайті це дві категорії
+  if (category === 'Смартфони') category = classifyPhoneCategory(item.name);
   const brand = meaningful[1]?.name || null;
   return {
     ref: item.id,

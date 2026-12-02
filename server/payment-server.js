@@ -29,7 +29,7 @@ import { ensureOrderArchiveUpToDate } from './order-archive.js';
 import { ensureProductUploadsDir, migrateEmbeddedProductImagesToFiles, persistProductImages } from './product-image-storage.js';
 import { createBasODataSyncService } from './bas-odata-sync.js';
 import { PHYSICAL_STORES } from './config/stores.js';
-import { colorSiblings, loadVariantGroups } from './variant-groups.js';
+import { loadVariantGroups, productVariants } from './variant-groups.js';
 import { createCommerceMlRouter } from './commerceml/exchange-router.js';
 
 dotenv.config({ path: '.env.local' });
@@ -1353,8 +1353,8 @@ function parseBooleanLike(value) {
 
   const normalized = normalizeFilterValue(value);
   if (!normalized) return null;
-  if (['true', '1', 'yes', 'y', 'tak', 'on'].includes(normalized)) return true;
-  if (['false', '0', 'no', 'n', 'ni', 'off'].includes(normalized)) return false;
+  if (['true', '1', 'yes', 'y', 'tak', 'так', 'on'].includes(normalized)) return true;
+  if (['false', '0', 'no', 'n', 'ni', 'ні', 'off'].includes(normalized)) return false;
   return null;
 }
 
@@ -1411,8 +1411,9 @@ function normalizeProductForAdvancedFilters(product) {
     power: uniqueStrings([getSpecsValue(specs, ['power', 'wattage', 'charging_power'])]),
     connection: uniqueStrings([getSpecsValue(specs, ['connection', 'connector', 'port'])]),
     fastCharging: parseBooleanLike(getSpecsValue(specs, ['fast_charging', 'quick_charge'])),
-    fiveG: parseBooleanLike(getSpecsValue(specs, ['fiveg', '5g', 'network_5g'])),
-    nfc: parseBooleanLike(getSpecsValue(specs, ['nfc'])),
+    // правило каталогу: якщо в назві немає "5G", то модель 4G
+    fiveG: parseBooleanLike(getSpecsValue(specs, ['fiveg', '5g', 'network_5g'])) ?? (/\b5g\b/i.test(product?.name || '') ? true : /\b\d{1,2}\s*\/\s*\d{2,4}/.test(product?.name || '') ? false : null),
+    nfc: parseBooleanLike(getSpecsValue(specs, ['nfc'])) ?? (/\bnfc\b/i.test(product?.name || '') ? true : null),
   };
 }
 
@@ -3007,9 +3008,13 @@ app.get('/api/products', async (req, res) => {
     if (brands.length) where.brand = { in: brands };
     if (inStock === true) where.stock_quantity = { gt: 0 };
 
-    // кольорові варіанти одного товару показуємо однією карткою (пошук і фільтр за кольором бачать усі)
-    if (!search && !color.length) {
-      const { hiddenIds } = await loadVariantGroups(prisma);
+    // Варіанти одного товару (колір, пам'ять) показуємо однією карткою. Без фільтрів - одна картка на модель;
+    // з фільтрами за ціною/пам'яттю/5G тощо - одна на колір (інакше головний варіант міг би не пройти фільтр);
+    // пошук і фільтр за кольором бачать усе.
+    if (!color.length) {
+      const groups = await loadVariantGroups(prisma);
+      const narrowed = Boolean(search) || advancedFiltersApplied || priceFrom != null || priceTo != null;
+      const hiddenIds = narrowed ? groups.hiddenColorIds : groups.hiddenModelIds;
       if (hiddenIds.length) where.id = { notIn: hiddenIds };
     }
 
@@ -3172,6 +3177,63 @@ app.get('/api/products/categories', async (_req, res) => {
   } catch (error) {
     console.error('[server] product categories error:', error);
     return res.status(500).json({ error: error?.message || 'Failed to fetch product categories' });
+  }
+});
+
+// Значення фільтрів з кількістю товарів по всій категорії (лише ті, що реально є): бренд, пам'ять, RAM, 5G, NFC.
+// Рахуємо картки за кольором (без дублів кольорових варіантів).
+app.get('/api/products/facets', async (req, res) => {
+  try {
+    const category = String(req.query.category || '').trim();
+    const aliases = category && category !== 'all' ? getCategoryAliasCandidates(category) : [];
+    const groups = await loadVariantGroups(prisma);
+    const where = { is_active: true };
+    if (aliases.length) where.OR = aliases.map((alias) => ({ category: { equals: alias, mode: 'insensitive' } }));
+    if (groups.hiddenColorIds.length) where.id = { notIn: groups.hiddenColorIds };
+
+    const products = await prisma.product.findMany({
+      where,
+      select: { brand: true, specs: true, storage_options: true, colors: true },
+    });
+
+    const tally = () => new Map();
+    const brand = tally();
+    const storage = tally();
+    const ram = tally();
+    const bump = (map, value) => {
+      const key = String(value || '').trim();
+      if (key) map.set(key, (map.get(key) || 0) + 1);
+    };
+    const boolCounts = { fiveG: { true: 0, false: 0 }, nfc: { true: 0, false: 0 } };
+
+    for (const product of products) {
+      const meta = normalizeProductForAdvancedFilters(product);
+      bump(brand, product.brand);
+      meta.storage.forEach((value) => bump(storage, value));
+      meta.ram.forEach((value) => bump(ram, value));
+      for (const key of ['fiveG', 'nfc']) {
+        if (meta[key] === true) boolCounts[key].true += 1;
+        else if (meta[key] === false) boolCounts[key].false += 1;
+      }
+    }
+
+    const toList = (map, numeric = false) => [...map.entries()]
+      .map(([value, count]) => ({ value, count }))
+      .sort((a, b) => (numeric
+        ? parseNumericFromText(a.value) - parseNumericFromText(b.value) || a.value.localeCompare(b.value, 'uk')
+        : b.count - a.count || a.value.localeCompare(b.value, 'uk')));
+
+    return res.json({
+      total: products.length,
+      brand: toList(brand),
+      storage: toList(storage, true),
+      ram: toList(ram, true),
+      fiveG: boolCounts.fiveG,
+      nfc: boolCounts.nfc,
+    });
+  } catch (error) {
+    console.error('[server] product facets error:', error);
+    return res.status(500).json({ error: error?.message || 'Failed to fetch facets' });
   }
 });
 
@@ -3388,6 +3450,50 @@ app.post('/api/integrations/1c/inventory', requireOneCApi, async (req, res) => {
   }
 });
 
+// --- SEO: robots.txt і sitemap.xml (SITE_URL = публічна адреса сайту, напр. https://mobi-luks.com.ua) ---
+const SITE_URL = String(process.env.SITE_URL || 'http://localhost:3000').replace(/\/+$/, '');
+const xmlEscape = (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+app.get('/robots.txt', (_req, res) => {
+  res.type('text/plain').send([
+    'User-agent: *',
+    'Disallow: /admin',
+    'Disallow: /cart',
+    'Disallow: /checkout',
+    'Disallow: /account',
+    'Disallow: /api/',
+    `Sitemap: ${SITE_URL}/sitemap.xml`,
+    '',
+  ].join('\n'));
+});
+
+app.get('/sitemap.xml', async (_req, res) => {
+  try {
+    const products = await prisma.product.findMany({
+      where: { is_active: true },
+      select: { id: true, slug: true, updated_at: true },
+      orderBy: { id: 'asc' },
+    });
+
+    const staticPaths = ['/', '/shop', '/shop/smartphones', '/shop/phones', '/stores-products', '/delivery', '/contacts', '/about'];
+    const urls = [
+      ...staticPaths.map((path) => ({ loc: `${SITE_URL}${path}` })),
+      ...products.map((product) => ({
+        loc: `${SITE_URL}/product/${encodeURIComponent(product.slug || String(product.id))}`,
+        lastmod: product.updated_at ? new Date(product.updated_at).toISOString() : null,
+      })),
+    ];
+
+    const body = urls
+      .map((url) => `  <url><loc>${xmlEscape(url.loc)}</loc>${url.lastmod ? `<lastmod>${url.lastmod}</lastmod>` : ''}</url>`)
+      .join('\n');
+    res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`);
+  } catch (error) {
+    console.error('[server] sitemap error:', error);
+    res.status(500).type('text/plain').send('Failed to build sitemap');
+  }
+});
+
 app.use('/api/1c/exchange', createCommerceMlRouter({ prisma, logger: console }));
 
 app.get('/api/integrations/1c/orders', requireOneCApi, async (req, res) => {
@@ -3471,10 +3577,10 @@ app.get('/api/products/:idOrSlug', async (req, res) => {
       quantity: row.stock_quantity,
     }));
 
-    // інші кольори цього ж товару (разом із ним самим); порожньо, якщо колір один
-    const colorVariants = await colorSiblings(prisma, product);
+    // інші варіанти цієї моделі (колір, пам'ять) разом із самим товаром; порожньо, якщо варіант один
+    const variants = await productVariants(prisma, product);
 
-    return res.json(jsonSafe({ product, storeStock, colorVariants }));
+    return res.json(jsonSafe({ product, storeStock, variants }));
   } catch (error) {
     console.error('[server] product error:', error);
     return res.status(500).json({ error: error?.message || 'Failed to fetch product' });

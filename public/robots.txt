@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://mobi-luks-gio5.vercel.app/sitemap.xml

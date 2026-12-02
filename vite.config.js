@@ -21,6 +21,11 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
+      // robots.txt і sitemap.xml генерує API (товари беруться з бази)
+      proxy: {
+        '/sitemap.xml': 'http://localhost:8787',
+        '/robots.txt': 'http://localhost:8787',
+      },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify: file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

@@ -143,7 +143,7 @@ export default function Favorites() {
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4 sm:gap-5">
           {items.map((product) => (
             <Card key={product.id} className="group border-zinc-200 overflow-hidden hover:shadow-lg transition-shadow">
-              <Link to={`/product/${product.id}`} className="block aspect-[4/5] bg-zinc-50 p-4">
+              <Link to={`/product/${product.slug || product.id}`} className="block aspect-[4/5] bg-zinc-50 p-4">
                 <img
                   src={product.image}
                   alt={product.name}
@@ -152,7 +152,7 @@ export default function Favorites() {
               </Link>
               <CardContent className="p-4">
                 {product.badge ? <Badge className="mb-2 bg-red-500 text-white">{product.badge}</Badge> : null}
-                <Link to={`/product/${product.id}`} className="block min-h-11 font-medium text-zinc-900 hover:text-orange-600 line-clamp-2">
+                <Link to={`/product/${product.slug || product.id}`} className="block min-h-11 font-medium text-zinc-900 hover:text-orange-600 line-clamp-2">
                   {product.name}
                 </Link>
                 {(product.selectedColor || product.selectedStorage) ? (

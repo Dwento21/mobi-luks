@@ -14,3 +14,9 @@ coverage/
 
 # Files received from 1C exchange
 /storage/
+
+# Uploaded product photos (large, served from disk/CDN in production)
+/public/uploads/*
+!/public/uploads/products/
+/public/uploads/products/*
+!/public/uploads/products/.gitkeep
