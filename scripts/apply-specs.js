@@ -43,7 +43,11 @@ function parseVariant(name) {
   return {
     ram: `${match[1]} ГБ`,
     storage: storageNumber >= 1024 ? `${storageNumber / 1024} ТБ` : `${storageNumber} ГБ`,
-    color: match[3].replace(/\b(nfc|5g)\b/gi, '').replace(/\s+/g, ' ').trim(),
+    color: match[3]
+      .replace(/\+\s*мзп|\+\s*блок\s*\d+\s*w|\bwith charger\b|\bcolor\b/gi, '') // комплектація, не колір
+      .replace(/\b(nfc|5g)\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim(),
     // у 1С NFC позначено в назві варіанта ("8/256 black NFC"); якщо не позначено, не стверджуємо ні так, ні ні
     nfc: /\bnfc\b/i.test(name),
   };
