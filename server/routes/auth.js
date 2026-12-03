@@ -1,0 +1,396 @@
+/**
+ * Реєстрація, вхід, відновлення пароля, профіль користувача.
+ */
+import express from 'express';
+import crypto from 'node:crypto';
+import { frontendUrl, jwtSecret, resetTokenTtlMinutes, emailRegex, isProduction } from '../lib/config.js';
+import { normalizeEmail, normalizePhone, isLikelyEmail, isLikelyPhone, createNumericCode, hashResetToken, jsonSafe } from '../lib/common.js';
+import { signToken, hashPassword, verifyPassword, setSessionCookies, clearSessionCookies, ensureSessionCsrfCookie, requireCsrf, toAuthPayload } from '../lib/security.js';
+import { loginRateLimiter, registerRateLimiter } from '../lib/rate-limit.js';
+
+async function deliverPasswordResetInstructions({ channel, target, resetUrl, oneTimeCode }) {
+  const smtpConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+  const smsConfigured = Boolean(process.env.SMS_PROVIDER_API_KEY);
+
+  if (channel === 'email') {
+    if (smtpConfigured) {
+      // Placeholder for SMTP provider integration.
+      console.log(`[auth] SMTP integration placeholder. Send reset URL to ${target}: ${resetUrl}`);
+      return;
+    }
+    console.log(`[auth] Password reset URL for ${target}: ${resetUrl}`);
+    return;
+  }
+
+  if (smsConfigured) {
+    // Placeholder for SMS provider integration.
+    console.log(`[auth] SMS integration placeholder. Send code to ${target}: ${oneTimeCode}`);
+    return;
+  }
+  console.log(`[auth] Password reset one-time code for ${target}: ${oneTimeCode}`);
+}
+
+export function createAuthRouter({ prisma, requireAuth }) {
+  const router = express.Router();
+
+  async function issuePasswordResetToken(userId, { channel }) {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + resetTokenTtlMinutes * 60 * 1000);
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const rawToken = channel === 'phone' ? createNumericCode(6) : crypto.randomBytes(32).toString('hex');
+      const tokenHash = hashResetToken(rawToken);
+
+      try {
+        await prisma.$transaction([
+          prisma.passwordResetToken.updateMany({
+            where: { user_id: userId, used_at: null },
+            data: { used_at: now },
+          }),
+          prisma.passwordResetToken.create({
+            data: {
+              user_id: userId,
+              token_hash: tokenHash,
+              expires_at: expiresAt,
+            },
+          }),
+        ]);
+
+        return { rawToken, expiresAt };
+      } catch (error) {
+        if (error?.code === 'P2002') continue;
+        throw error;
+      }
+    }
+
+    throw new Error('Failed to generate password reset token');
+  }
+
+  router.post('/api/auth/register', registerRateLimiter, async (req, res) => {
+    try {
+      if (!jwtSecret) return res.status(500).json({ error: 'JWT_SECRET is not configured' });
+
+      const firstName = String(req.body?.firstName || '').trim();
+      const lastName = String(req.body?.lastName || '').trim();
+      const email = normalizeEmail(req.body?.email);
+      const phone = normalizePhone(req.body?.phone);
+      const password = String(req.body?.password || '');
+
+      if (!firstName || !lastName || !email || !phone || !password) {
+        return res.status(400).json({ error: 'firstName, lastName, email, phone and password are required' });
+      }
+
+      if (password.length < 6) {
+        return res.status(400).json({ error: 'Password must contain at least 6 characters' });
+      }
+
+      const existingUser = await prisma.user.findUnique({ where: { email } });
+      if (existingUser) {
+        return res.status(409).json({ error: 'A user with this email already exists' });
+      }
+
+      const existingPhone = await prisma.profile.findFirst({
+        where: { phone },
+        select: { user_id: true },
+      });
+      if (existingPhone) {
+        return res.status(409).json({ error: 'A user with this phone already exists' });
+      }
+
+      const user = await prisma.user.create({
+        data: {
+          id: crypto.randomUUID(),
+          email,
+          password_hash: hashPassword(password),
+          is_admin: false,
+          profile: {
+            create: {
+              first_name: firstName,
+              last_name: lastName,
+              phone: phone || null,
+            },
+          },
+        },
+        include: { profile: true },
+      });
+
+      const token = await signToken({
+        sub: user.id,
+        email: user.email,
+        isAdmin: false,
+        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30,
+      });
+
+      setSessionCookies(res, token);
+      return res.json(toAuthPayload(user));
+    } catch (error) {
+      console.error('[server] register error:', error);
+      return res.status(500).json({ error: error?.message || 'Failed to register user' });
+    }
+  });
+
+  router.post('/api/auth/login', loginRateLimiter, async (req, res) => {
+    try {
+      if (!jwtSecret) return res.status(500).json({ error: 'JWT_SECRET is not configured' });
+
+      const phone = normalizePhone(req.body?.phone);
+      const password = String(req.body?.password || '');
+      if (!phone || !password) return res.status(400).json({ error: 'phone and password are required' });
+
+      const profile = await prisma.profile.findFirst({
+        where: { phone },
+        include: { user: true },
+      });
+
+      if (!profile?.user || !verifyPassword(password, profile.user.password_hash)) {
+        return res.status(401).json({ error: 'Invalid phone or password' });
+      }
+
+      const token = await signToken({
+        sub: profile.user.id,
+        email: profile.user.email,
+        isAdmin: profile.user.is_admin === true,
+        exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30,
+      });
+
+      setSessionCookies(res, token);
+      return res.json(
+        toAuthPayload({
+          ...profile.user,
+          profile: {
+            first_name: profile.first_name,
+            last_name: profile.last_name,
+            phone: profile.phone,
+          },
+        }),
+      );
+    } catch (error) {
+      console.error('[server] login error:', error);
+      return res.status(500).json({ error: error?.message || 'Failed to sign in' });
+    }
+  });
+
+  router.post('/api/auth/forgot-password', async (req, res) => {
+    try {
+      const identifier = String(req.body?.identifier || req.body?.email || req.body?.phone || '').trim();
+      if (!identifier) {
+        return res.status(400).json({ error: 'Email or phone is required' });
+      }
+
+      let channel = null;
+      let user = null;
+      let target = '';
+
+      if (isLikelyEmail(identifier)) {
+        const email = normalizeEmail(identifier);
+        channel = 'email';
+        target = email;
+        user = await prisma.user.findUnique({
+          where: { email },
+          select: { id: true, email: true },
+        });
+      } else if (isLikelyPhone(identifier)) {
+        const phone = normalizePhone(identifier);
+        channel = 'phone';
+        target = phone;
+        const profile = await prisma.profile.findFirst({
+          where: { phone },
+          include: { user: { select: { id: true, email: true } } },
+        });
+        user = profile?.user || null;
+      } else {
+        return res.status(400).json({ error: 'Enter a valid email or phone number' });
+      }
+
+      let debug = null;
+      if (user) {
+        const { rawToken, expiresAt } = await issuePasswordResetToken(user.id, { channel });
+        const resetUrl = `${frontendUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
+
+        await deliverPasswordResetInstructions({
+          channel,
+          target,
+          resetUrl,
+          oneTimeCode: channel === 'phone' ? rawToken : null,
+        });
+
+        if (!isProduction) {
+          debug = {
+            token: rawToken,
+            resetUrl,
+            expiresAt: expiresAt.toISOString(),
+          };
+        }
+      }
+
+      return res.json({
+        ok: true,
+        channel,
+        message: 'If this account exists, password reset instructions were sent.',
+        debug,
+      });
+    } catch (error) {
+      console.error('[server] forgot-password error:', error);
+      return res.status(500).json({ error: error?.message || 'Failed to request password reset' });
+    }
+  });
+
+  router.get('/api/auth/reset-password/validate', async (req, res) => {
+    try {
+      const token = String(req.query.token || '').trim();
+      if (!token) return res.status(400).json({ valid: false, error: 'Token is required' });
+
+      const tokenHash = hashResetToken(token);
+      const resetToken = await prisma.passwordResetToken.findUnique({
+        where: { token_hash: tokenHash },
+        select: { id: true, used_at: true, expires_at: true },
+      });
+
+      if (!resetToken) return res.status(400).json({ valid: false, error: 'Invalid token' });
+      if (resetToken.used_at) return res.status(400).json({ valid: false, error: 'Token already used' });
+      if (new Date(resetToken.expires_at).getTime() <= Date.now()) {
+        return res.status(400).json({ valid: false, error: 'Token expired' });
+      }
+
+      return res.json({ valid: true });
+    } catch (error) {
+      console.error('[server] reset-password validate error:', error);
+      return res.status(500).json({ valid: false, error: error?.message || 'Failed to validate reset token' });
+    }
+  });
+
+  router.post('/api/auth/reset-password', async (req, res) => {
+    try {
+      const token = String(req.body?.token || '').trim();
+      const password = String(req.body?.password || '');
+      if (!token) return res.status(400).json({ error: 'Token is required' });
+      if (!password || password.length < 6) {
+        return res.status(400).json({ error: 'Password must contain at least 6 characters' });
+      }
+
+      const tokenHash = hashResetToken(token);
+      const resetToken = await prisma.passwordResetToken.findUnique({
+        where: { token_hash: tokenHash },
+        select: { id: true, user_id: true, used_at: true, expires_at: true },
+      });
+
+      if (!resetToken || resetToken.used_at || new Date(resetToken.expires_at).getTime() <= Date.now()) {
+        return res.status(400).json({ error: 'Reset token is invalid or expired' });
+      }
+
+      await prisma.$transaction([
+        prisma.user.update({
+          where: { id: resetToken.user_id },
+          data: { password_hash: hashPassword(password), updated_at: new Date() },
+        }),
+        prisma.passwordResetToken.update({
+          where: { id: resetToken.id },
+          data: { used_at: new Date() },
+        }),
+        prisma.passwordResetToken.updateMany({
+          where: { user_id: resetToken.user_id, used_at: null },
+          data: { used_at: new Date() },
+        }),
+      ]);
+
+      return res.json({ ok: true, message: 'Password updated successfully' });
+    } catch (error) {
+      console.error('[server] reset-password error:', error);
+      return res.status(500).json({ error: error?.message || 'Failed to reset password' });
+    }
+  });
+
+  router.get('/api/auth/me', requireAuth, (req, res) => {
+    ensureSessionCsrfCookie(req, res);
+    return res.json({
+      user: req.auth.user,
+      profile: req.auth.profile,
+    });
+  });
+
+  router.patch('/api/account/profile', requireAuth, requireCsrf, async (req, res) => {
+    try {
+      const firstName = String(req.body?.firstName || '').trim();
+      const lastName = String(req.body?.lastName || '').trim();
+      const email = normalizeEmail(req.body?.email);
+      const phoneInput = String(req.body?.phone || '').trim();
+      const phone = phoneInput ? normalizePhone(phoneInput) : '';
+
+      if (!firstName) return res.status(400).json({ error: 'First name is required' });
+      if (!lastName) return res.status(400).json({ error: 'Last name is required' });
+      if (!email || !emailRegex.test(email)) return res.status(400).json({ error: 'Valid email is required' });
+      if (!phone) return res.status(400).json({ error: 'Valid phone is required' });
+
+      const currentUserId = req.auth.user.id;
+      const currentUser = await prisma.user.findUnique({
+        where: { id: currentUserId },
+        include: { profile: true },
+      });
+      if (!currentUser) return res.status(404).json({ error: 'User not found' });
+
+      if (email !== currentUser.email) {
+        const existingEmail = await prisma.user.findUnique({
+          where: { email },
+          select: { id: true },
+        });
+        if (existingEmail?.id) {
+          return res.status(409).json({ error: 'A user with this email already exists' });
+        }
+      }
+
+      const existingPhone = await prisma.profile.findFirst({
+        where: {
+          phone,
+          NOT: { user_id: currentUserId },
+        },
+        select: { user_id: true },
+      });
+      if (existingPhone) {
+        return res.status(409).json({ error: 'A user with this phone already exists' });
+      }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        await tx.user.update({
+          where: { id: currentUserId },
+          data: {
+            email,
+            updated_at: new Date(),
+          },
+        });
+
+        await tx.profile.upsert({
+          where: { user_id: currentUserId },
+          create: {
+            user_id: currentUserId,
+            first_name: firstName,
+            last_name: lastName,
+            phone,
+          },
+          update: {
+            first_name: firstName,
+            last_name: lastName,
+            phone,
+            updated_at: new Date(),
+          },
+        });
+
+        return tx.user.findUnique({
+          where: { id: currentUserId },
+          include: { profile: true },
+        });
+      });
+
+      return res.json(jsonSafe({ ...toAuthPayload(updated) }));
+    } catch (error) {
+      console.error('[server] update profile error:', error);
+      return res.status(500).json({ error: error?.message || 'Failed to update profile' });
+    }
+  });
+
+  router.post('/api/auth/logout', requireCsrf, (_req, res) => {
+    clearSessionCookies(res);
+    return res.json({ ok: true });
+  });
+
+  return router;
+}
