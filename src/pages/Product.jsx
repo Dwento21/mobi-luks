@@ -708,7 +708,7 @@ export default function Product() {
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-10 mb-12">
         <div className="flex flex-col gap-3 lg:max-w-[85%]">
           <div className="aspect-square overflow-hidden bg-zinc-50 rounded-2xl border border-zinc-200 flex items-center justify-center relative">
-            {product.oldPrice ? <Badge className="absolute top-4 left-4 bg-red-500 text-white border-none">Знижка</Badge> : null}
+            {product.oldPrice ? <Badge className="absolute top-4 left-4 border-none bg-brand-gold font-heading font-bold text-black">Знижка</Badge> : null}
             {canNavigateImages ? (
               <>
                 <button
@@ -850,7 +850,7 @@ export default function Product() {
                   });
                   toast.success(`${product.name} додано до кошика`);
                 }}
-                className="flex-1 bg-orange-500 hover:bg-orange-600 text-white h-12 text-base font-semibold rounded-xl disabled:opacity-60"
+                className="flex-1 bg-orange-500 hover:bg-orange-600 text-white h-12 text-base font-heading font-bold rounded-xl disabled:opacity-60"
               >
                 {canOrderSelectedVariant ? 'Купити' : 'Немає в наявності'}
               </Button>
@@ -1104,7 +1104,7 @@ export default function Product() {
             });
             toast.success(`${product.name} додано до кошика`);
           }}
-          className="h-12 flex-1 rounded-xl bg-orange-500 text-base font-semibold text-white hover:bg-orange-600 disabled:opacity-60"
+          className="h-12 flex-1 rounded-xl bg-orange-500 font-heading text-base font-bold text-white hover:bg-orange-600 disabled:opacity-60"
         >
           {canOrderSelectedVariant ? 'Купити' : 'Немає в наявності'}
         </Button>

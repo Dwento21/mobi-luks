@@ -781,7 +781,7 @@ export default function Checkout() {
               </RadioGroup>
             </section>
 
-            <Button type="submit" disabled={isSubmitting} className="w-full h-14 text-lg rounded-xl bg-orange-500 hover:bg-orange-600 text-white">
+            <Button type="submit" disabled={isSubmitting} className="w-full h-14 text-lg font-heading font-bold rounded-xl bg-orange-500 hover:bg-orange-600 text-white">
               {isSubmitting ? 'Обробка...' : 'Підтвердити замовлення'}
             </Button>
           </div>

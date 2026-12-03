@@ -151,7 +151,7 @@ export default function Favorites() {
                 />
               </Link>
               <CardContent className="p-4">
-                {product.badge ? <Badge className="mb-2 bg-red-500 text-white">{product.badge}</Badge> : null}
+                {product.badge ? <Badge className="mb-2 bg-brand-gold font-heading font-bold text-black">{product.badge}</Badge> : null}
                 <Link to={`/product/${product.slug || product.id}`} className="block min-h-11 font-medium text-zinc-900 hover:text-orange-600 line-clamp-2">
                   {product.name}
                 </Link>

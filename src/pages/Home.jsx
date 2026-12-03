@@ -25,7 +25,9 @@ function ProductCard({ product }) {
         ) : (
           <Smartphone className="h-14 w-14 text-zinc-300" strokeWidth={1.25} />
         )}
-        {product.badge ? <span className="absolute left-2 top-2 rounded-full bg-zinc-900 px-2 py-0.5 text-xs text-white">{product.badge}</span> : null}
+        {product.oldPrice && product.oldPrice > product.price ? (
+          <span className="absolute left-2 top-2 rounded-full bg-brand-gold px-2 py-0.5 font-heading text-xs font-bold text-black">−{Math.round((1 - product.price / product.oldPrice) * 100)}%</span>
+        ) : product.badge ? <span className="absolute left-2 top-2 rounded-full bg-zinc-900 px-2 py-0.5 text-xs text-white">{product.badge}</span> : null}
       </div>
       <div className="mb-1 text-xs text-zinc-500">{product.brand !== 'Unknown' ? product.brand : ''}</div>
       <h3 className="mb-3 line-clamp-2 min-h-[2.5rem] text-sm font-medium leading-5 text-zinc-900 group-hover:text-orange-600">{product.modelName || product.name}</h3>
@@ -47,7 +49,7 @@ function ProductCard({ product }) {
             addToCart(product);
             toast.success(`${product.name} додано до кошика`);
           }}
-          className="h-9 w-full rounded-lg bg-orange-500 text-sm font-medium text-white transition-colors hover:bg-orange-600"
+          className="h-9 w-full rounded-lg bg-orange-500 font-heading text-sm font-bold text-white transition-colors hover:bg-orange-600"
         >
           В кошик
         </button>
@@ -178,7 +180,7 @@ export default function Home() {
               <p className="mt-3 max-w-xs text-white/90 sm:max-w-[48%]">Подивіться, що є саме у вашому магазині, і заберіть без очікування.</p>
             </div>
             <img src="/images/hero-phones.webp" alt="" aria-hidden="true" className="relative mx-auto mt-4 h-36 w-auto select-none sm:hidden" />
-            <span className="relative mt-4 inline-flex w-fit items-center gap-2 rounded-xl bg-white px-5 py-3 font-semibold text-orange-600">
+            <span className="relative mt-4 inline-flex w-fit items-center gap-2 rounded-xl bg-white px-5 py-3 font-heading font-bold text-orange-600">
               Перевірити наявність <ArrowRight className="h-4 w-4" />
             </span>
           </Link>

@@ -378,7 +378,7 @@ export default function Cart() {
                 </div>
 
                 <Link to="/checkout" className="hidden lg:block">
-                  <Button size="lg" className="w-full bg-blue-600 hover:bg-blue-700 text-white h-14 text-lg rounded-xl shadow-lg shadow-blue-600/20">
+                  <Button size="lg" className="w-full bg-orange-500 hover:bg-orange-600 text-white h-14 text-lg font-heading font-bold rounded-xl shadow-lg shadow-orange-500/25">
                     Оформити замовлення
                   </Button>
                 </Link>
@@ -467,7 +467,7 @@ export default function Cart() {
           <span className="text-2xl font-bold text-zinc-900">{formatUAH(total)}</span>
         </div>
         <Link to="/checkout" className="block w-full">
-          <Button size="lg" className="w-full bg-blue-600 hover:bg-blue-700 text-white h-14 text-lg rounded-xl shadow-lg shadow-blue-600/20">
+          <Button size="lg" className="w-full bg-orange-500 hover:bg-orange-600 text-white h-14 text-lg font-heading font-bold rounded-xl shadow-lg shadow-orange-500/25">
             Оформити замовлення <ArrowRight className="w-5 h-5 ml-2" />
           </Button>
         </Link>

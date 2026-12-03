@@ -1177,7 +1177,10 @@ export default function Shop({ isHomeCatalog = false }) {
                 <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
                   {products.map((product) => (
                     <article key={product.id} className="group bg-white rounded-2xl border border-zinc-200 overflow-hidden hover:shadow-lg transition-shadow">
-                      <Link to={`/product/${product.slug || product.id}`} className="block bg-zinc-50 p-3 aspect-[4/3]">
+                      <Link to={`/product/${product.slug || product.id}`} className="relative block bg-zinc-50 p-3 aspect-[4/3]">
+                        {product.oldPrice && product.oldPrice > product.price ? (
+                          <span className="absolute left-2 top-2 z-10 rounded-full bg-brand-gold px-2 py-0.5 font-heading text-xs font-bold text-black">−{Math.round((1 - product.price / product.oldPrice) * 100)}%</span>
+                        ) : null}
                         <img
                           src={product.image}
                           alt={product.name}
