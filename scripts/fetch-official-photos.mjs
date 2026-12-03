@@ -13,6 +13,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
+import { trimMargins } from './lib/trim-margins.mjs';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 const OUT_DIR = path.resolve('public/uploads/products');
@@ -33,9 +34,13 @@ async function download(url, baseName) {
   const res = await fetch(url, { headers: { 'user-agent': UA }, redirect: 'follow' });
   if (!res.ok) throw new Error(`${url} → ${res.status}`);
   const source = Buffer.from(await res.arrayBuffer());
+  if (process.env.DEBUG_PHOTO) console.log('  raw', url.slice(-60), (await sharp(source).metadata()).width);
   if (source.length < 4000) throw new Error(`${url} → занадто малий файл (${source.length} Б)`);
-  // джерела віддають і 16-МБ оригінали — стискаємо до webp ≤ 1000 px
-  const buffer = await sharp(source).rotate().resize(1000, 1000, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 84 }).toBuffer();
+  // джерела віддають і 16-МБ оригінали — стискаємо до webp ≤ 2400 px, обрізаємо поля, віддаємо ≤ 1100 px
+  const resized = await sharp(source).rotate().resize(2400, 2400, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 90 }).toBuffer();
+  // прибираємо порожні поля навколо телефона, щоб він займав кадр
+  const trimmed = await trimMargins(resized, { quality: 90 });
+  const buffer = await sharp(trimmed).resize(1100, 1100, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 86 }).toBuffer();
   const file = `${baseName}.webp`;
   await fs.writeFile(path.join(OUT_DIR, file), buffer);
   return file;
@@ -91,7 +96,7 @@ async function collectSamsung(entry) {
     if (byColor[key]) continue;
     const html = link === seed.pathname ? seedHtml : await fetchText(`${seed.origin}${link}`);
     const thumb = html.match(/p6pim\/[a-z]+\/sm-[a-z0-9]+\/gallery\/[^"\\ ?]*thumb-\d+/);
-    if (thumb) byColor[key] = [`https://images.samsung.com/is/image/samsung/${thumb[0]}?wid=1000&hei=1000&fmt=png-alpha`];
+    if (thumb) byColor[key] = [`https://images.samsung.com/is/image/samsung/${thumb[0]}?wid=2400&hei=2400&fmt=png-alpha`];
   }
   return byColor;
 }

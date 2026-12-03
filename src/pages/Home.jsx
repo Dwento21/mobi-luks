@@ -192,17 +192,17 @@ export default function Home() {
               ) : null}
               <div className="relative text-xs uppercase tracking-wide text-zinc-400">Доступні ціни</div>
               <div className="relative">
-                <div className="mt-2 max-w-[9rem] text-xl font-bold">Телефони {summary?.minPrice ? `від ${formatUAH(summary.minPrice)}` : ''}</div>
+                <div className="mt-2 max-w-[8.5rem] text-lg font-bold leading-tight lg:text-xl">Телефони {summary?.minPrice ? `від ${formatUAH(summary.minPrice)}` : ''}</div>
                 <span className="mt-2 inline-flex items-center gap-1 text-sm text-orange-400">Дивитись <ArrowRight className="h-4 w-4" /></span>
               </div>
             </Link>
             <Link to="/shop?sort=new" className="relative flex min-h-[140px] flex-col justify-between overflow-hidden rounded-2xl border border-zinc-200 bg-white p-5">
               {newestPhoto ? (
-                <img src={newestPhoto.image} alt="" aria-hidden="true" loading="lazy" className="pointer-events-none absolute bottom-2 right-2 h-28 w-28 object-contain mix-blend-multiply" />
+                <img src={newestPhoto.image} alt="" aria-hidden="true" loading="lazy" className="pointer-events-none absolute bottom-2 right-2 h-24 w-24 object-contain mix-blend-multiply" />
               ) : null}
               <div className="relative text-xs uppercase tracking-wide text-zinc-400">Новинки</div>
               <div className="relative">
-                <div className="mt-2 max-w-[9rem] text-xl font-bold text-zinc-900">Нові надходження</div>
+                <div className="mt-2 max-w-[8.5rem] text-lg font-bold leading-tight lg:text-xl text-zinc-900">Нові надходження</div>
                 <span className="mt-2 inline-flex items-center gap-1 text-sm text-orange-600">Дивитись <ArrowRight className="h-4 w-4" /></span>
               </div>
             </Link>
