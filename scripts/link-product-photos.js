@@ -102,15 +102,45 @@ const PHOTO_SETS = [
   },
 ];
 
-const COLOR_WORDS = ['black', 'blue', 'purple', 'green', 'white', 'lime', 'lavender', 'gold', 'silver', 'grey', 'gray'];
+// Набори з маніфестів (їх пише scripts/fetch-official-photos.mjs): data/photos/*.json
+function loadManifestSets() {
+  const dir = path.resolve(process.cwd(), 'data', 'photos');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .filter((file) => file.endsWith('.json'))
+    .flatMap((file) => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')).sets || [])
+    .map((set) => ({
+      match: new RegExp(set.match, 'i'),
+      exclude: set.exclude ? new RegExp(set.exclude, 'i') : null,
+      any: set.any,
+      // ключ кольору може мати синоніми через "|": "green|black-green"
+      colors: set.colors && Object.fromEntries(Object.entries(set.colors).flatMap(([key, files]) => key.split('|').map((alias) => [alias, files]))),
+    }));
+}
 
+const ALL_SETS = [...PHOTO_SETS, ...loadManifestSets()];
+
+const COLOR_WORDS = ['black', 'blue', 'purple', 'green', 'white', 'lime', 'lavender', 'gold', 'silver', 'grey', 'gray', 'pink', 'navy', 'charcoal', 'lilac', 'iceblue', 'orange', 'red', 'magenta', 'mint', 'violet', 'yellow'];
+
+/** Колір з назви: "black-orange" лишається складеним, "grey" = "gray", інакше — перше слово кольору в тексті. */
 function colorOf(name) {
   const text = String(name).toLowerCase();
-  return COLOR_WORDS.find((word) => new RegExp(`\\b${word}\\b`).test(text)) || '';
+  const combo = text.match(/\bblack\s*-\s*(orange|red|green|blue)\b/);
+  if (combo) return `black-${combo[1]}`;
+  let best = '';
+  let bestIndex = Infinity;
+  for (const word of COLOR_WORDS) {
+    const index = text.search(new RegExp(String.raw`\b${word}\b`));
+    if (index !== -1 && index < bestIndex) {
+      best = word;
+      bestIndex = index;
+    }
+  }
+  return best === 'grey' ? 'gray' : best;
 }
 
 function photosFor(product) {
-  const set = PHOTO_SETS.find((candidate) => candidate.match.test(product.name) && !(candidate.exclude && candidate.exclude.test(product.name)));
+  const set = ALL_SETS.find((candidate) => candidate.match.test(product.name) && !(candidate.exclude && candidate.exclude.test(product.name)));
   if (!set) return null;
   const files = set.any || (set.colors && set.colors[colorOf(product.name)]) || null;
   if (!files) return null;

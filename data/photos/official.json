@@ -1,0 +1,417 @@
+{
+  "sets": [
+    {
+      "id": "samsung-a07",
+      "brand": "samsung",
+      "match": "^samsung\\s+a07\\s",
+      "colors": {
+        "green": [
+          "samsung-a07-green-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "samsung-a07s",
+      "brand": "samsung",
+      "match": "^samsung\\s+a07s\\s",
+      "colors": {
+        "violet": [
+          "samsung-a07s-violet-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "samsung-a08",
+      "brand": "samsung",
+      "match": "^samsung\\s+a08\\s",
+      "colors": {
+        "blue": [
+          "samsung-a08-blue-1.webp"
+        ],
+        "green": [
+          "samsung-a08-green-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "samsung-a17",
+      "brand": "samsung",
+      "match": "^samsung\\s+a17\\s",
+      "exclude": "5g",
+      "colors": {
+        "blue": [
+          "samsung-a17-blue-1.webp"
+        ],
+        "gray": [
+          "samsung-a17-gray-1.webp"
+        ],
+        "black": [
+          "samsung-a17-black-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "samsung-a27",
+      "brand": "samsung",
+      "match": "^samsung\\s+a27\\s",
+      "colors": {
+        "black": [
+          "samsung-a27-black-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "samsung-a37",
+      "brand": "samsung",
+      "match": "^samsung\\s+a37\\s",
+      "colors": {
+        "lavender": [
+          "samsung-a37-lavender-1.webp"
+        ],
+        "green": [
+          "samsung-a37-green-1.webp"
+        ],
+        "charcoal": [
+          "samsung-a37-charcoal-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "samsung-a57",
+      "brand": "samsung",
+      "match": "^samsung\\s+a57\\s",
+      "colors": {
+        "navy": [
+          "samsung-a57-navy-1.webp"
+        ],
+        "gray": [
+          "samsung-a57-gray-1.webp"
+        ],
+        "iceblue": [
+          "samsung-a57-iceblue-1.webp"
+        ],
+        "lilac": [
+          "samsung-a57-lilac-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-x-style-171-mini",
+      "brand": "sigma",
+      "match": "^sigma\\s+x-style\\s+171\\s+mini",
+      "colors": {
+        "black": [
+          "sigma-x-style-171-mini-black-1.webp",
+          "sigma-x-style-171-mini-black-2.webp",
+          "sigma-x-style-171-mini-black-3.webp",
+          "sigma-x-style-171-mini-black-4.webp",
+          "sigma-x-style-171-mini-black-5.webp"
+        ],
+        "green|black-green": [
+          "sigma-x-style-171-mini-green-1.webp",
+          "sigma-x-style-171-mini-green-2.webp",
+          "sigma-x-style-171-mini-green-3.webp",
+          "sigma-x-style-171-mini-green-4.webp",
+          "sigma-x-style-171-mini-green-5.webp"
+        ],
+        "orange|black-orange": [
+          "sigma-x-style-171-mini-orange-1.webp",
+          "sigma-x-style-171-mini-orange-2.webp",
+          "sigma-x-style-171-mini-orange-3.webp",
+          "sigma-x-style-171-mini-orange-4.webp",
+          "sigma-x-style-171-mini-orange-5.webp"
+        ],
+        "red|black-red": [
+          "sigma-x-style-171-mini-red-1.webp",
+          "sigma-x-style-171-mini-red-2.webp",
+          "sigma-x-style-171-mini-red-3.webp",
+          "sigma-x-style-171-mini-red-4.webp",
+          "sigma-x-style-171-mini-red-5.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-x-style-242-lucky",
+      "brand": "sigma",
+      "match": "^sigma\\s+x-style\\s+242\\s+lucky",
+      "colors": {
+        "gray": [
+          "sigma-x-style-242-lucky-gray-1.webp",
+          "sigma-x-style-242-lucky-gray-2.webp",
+          "sigma-x-style-242-lucky-gray-3.webp",
+          "sigma-x-style-242-lucky-gray-4.webp",
+          "sigma-x-style-242-lucky-gray-5.webp"
+        ],
+        "black": [
+          "sigma-x-style-242-lucky-black-1.webp",
+          "sigma-x-style-242-lucky-black-2.webp",
+          "sigma-x-style-242-lucky-black-3.webp",
+          "sigma-x-style-242-lucky-black-4.webp",
+          "sigma-x-style-242-lucky-black-5.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-x-style-281-clik",
+      "brand": "sigma",
+      "match": "^sigma\\s+x-style\\s+281\\s",
+      "colors": {
+        "red": [
+          "sigma-x-style-281-clik-red-1.webp",
+          "sigma-x-style-281-clik-red-2.webp",
+          "sigma-x-style-281-clik-red-3.webp",
+          "sigma-x-style-281-clik-red-4.webp",
+          "sigma-x-style-281-clik-red-5.webp"
+        ],
+        "black": [
+          "sigma-x-style-281-clik-black-1.webp",
+          "sigma-x-style-281-clik-black-2.webp",
+          "sigma-x-style-281-clik-black-3.webp",
+          "sigma-x-style-281-clik-black-4.webp",
+          "sigma-x-style-281-clik-black-5.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-x-style-31-power",
+      "brand": "sigma",
+      "match": "^sigma\\s+x-style\\s+31\\s+power",
+      "colors": {
+        "red": [
+          "sigma-x-style-31-power-red-1.webp",
+          "sigma-x-style-31-power-red-2.webp",
+          "sigma-x-style-31-power-red-3.webp",
+          "sigma-x-style-31-power-red-4.webp"
+        ],
+        "gray": [
+          "sigma-x-style-31-power-gray-1.webp",
+          "sigma-x-style-31-power-gray-2.webp",
+          "sigma-x-style-31-power-gray-3.webp",
+          "sigma-x-style-31-power-gray-4.webp"
+        ],
+        "blue": [
+          "sigma-x-style-31-power-blue-1.webp",
+          "sigma-x-style-31-power-blue-2.webp",
+          "sigma-x-style-31-power-blue-3.webp",
+          "sigma-x-style-31-power-blue-4.webp"
+        ],
+        "black": [
+          "sigma-x-style-31-power-black-1.webp",
+          "sigma-x-style-31-power-black-2.webp",
+          "sigma-x-style-31-power-black-3.webp",
+          "sigma-x-style-31-power-black-4.webp"
+        ],
+        "magenta|purple": [
+          "sigma-x-style-31-power-magenta-1.webp",
+          "sigma-x-style-31-power-magenta-2.webp",
+          "sigma-x-style-31-power-magenta-3.webp",
+          "sigma-x-style-31-power-magenta-4.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-x-style-310-force",
+      "brand": "sigma",
+      "match": "^sigma\\s+x-style\\s+310\\s+force",
+      "colors": {
+        "black-orange": [
+          "sigma-x-style-310-force-black-orange-1.webp",
+          "sigma-x-style-310-force-black-orange-2.webp",
+          "sigma-x-style-310-force-black-orange-3.webp",
+          "sigma-x-style-310-force-black-orange-4.webp",
+          "sigma-x-style-310-force-black-orange-5.webp"
+        ],
+        "black": [
+          "sigma-x-style-310-force-black-1.webp",
+          "sigma-x-style-310-force-black-2.webp",
+          "sigma-x-style-310-force-black-3.webp",
+          "sigma-x-style-310-force-black-4.webp",
+          "sigma-x-style-310-force-black-5.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-x-style-323-rain",
+      "brand": "sigma",
+      "match": "^sigma\\s+x-style\\s+323\\s+rain",
+      "colors": {
+        "black-orange": [
+          "sigma-x-style-323-rain-black-orange-1.webp",
+          "sigma-x-style-323-rain-black-orange-2.webp",
+          "sigma-x-style-323-rain-black-orange-3.webp",
+          "sigma-x-style-323-rain-black-orange-4.webp",
+          "sigma-x-style-323-rain-black-orange-5.webp"
+        ],
+        "black": [
+          "sigma-x-style-323-rain-black-1.webp",
+          "sigma-x-style-323-rain-black-2.webp",
+          "sigma-x-style-323-rain-black-3.webp",
+          "sigma-x-style-323-rain-black-4.webp",
+          "sigma-x-style-323-rain-black-5.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-x-style-34-nrg",
+      "brand": "sigma",
+      "match": "^sigma\\s+x-style\\s+34\\s+nrg",
+      "colors": {
+        "blue": [
+          "sigma-x-style-34-nrg-blue-1.webp",
+          "sigma-x-style-34-nrg-blue-2.webp",
+          "sigma-x-style-34-nrg-blue-3.webp",
+          "sigma-x-style-34-nrg-blue-4.webp",
+          "sigma-x-style-34-nrg-blue-5.webp"
+        ],
+        "black": [
+          "sigma-x-style-34-nrg-black-1.webp",
+          "sigma-x-style-34-nrg-black-2.webp",
+          "sigma-x-style-34-nrg-black-3.webp",
+          "sigma-x-style-34-nrg-black-4.webp",
+          "sigma-x-style-34-nrg-black-5.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-x-style-341-bro",
+      "brand": "sigma",
+      "match": "^sigma\\s+x-style\\s+341\\s+bro",
+      "colors": {
+        "black": [
+          "sigma-x-style-341-bro-black-1.webp",
+          "sigma-x-style-341-bro-black-2.webp",
+          "sigma-x-style-341-bro-black-3.webp",
+          "sigma-x-style-341-bro-black-4.webp",
+          "sigma-x-style-341-bro-black-5.webp"
+        ],
+        "blue": [
+          "sigma-x-style-341-bro-blue-1.webp",
+          "sigma-x-style-341-bro-blue-2.webp",
+          "sigma-x-style-341-bro-blue-3.webp",
+          "sigma-x-style-341-bro-blue-4.webp",
+          "sigma-x-style-341-bro-blue-5.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-x-style-353-trend",
+      "brand": "sigma",
+      "match": "^sigma\\s+x-style\\s+353\\s+trend",
+      "colors": {
+        "mint": [
+          "sigma-x-style-353-trend-mint-1.webp",
+          "sigma-x-style-353-trend-mint-2.webp",
+          "sigma-x-style-353-trend-mint-3.webp",
+          "sigma-x-style-353-trend-mint-4.webp",
+          "sigma-x-style-353-trend-mint-5.webp"
+        ],
+        "black": [
+          "sigma-x-style-353-trend-black-1.webp",
+          "sigma-x-style-353-trend-black-2.webp",
+          "sigma-x-style-353-trend-black-3.webp",
+          "sigma-x-style-353-trend-black-4.webp",
+          "sigma-x-style-353-trend-black-5.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-comfort-50-cf115",
+      "brand": "sigma",
+      "match": "^sigma\\s+comfort\\s+50\\s+cf115",
+      "colors": {
+        "black": [
+          "sigma-comfort-50-cf115-black-1.webp",
+          "sigma-comfort-50-cf115-black-2.webp",
+          "sigma-comfort-50-cf115-black-3.webp",
+          "sigma-comfort-50-cf115-black-4.webp"
+        ],
+        "blue": [
+          "sigma-comfort-50-cf115-blue-1.webp",
+          "sigma-comfort-50-cf115-blue-2.webp",
+          "sigma-comfort-50-cf115-blue-3.webp",
+          "sigma-comfort-50-cf115-blue-4.webp"
+        ],
+        "red": [
+          "sigma-comfort-50-cf115-red-1.webp",
+          "sigma-comfort-50-cf115-red-2.webp",
+          "sigma-comfort-50-cf115-red-3.webp",
+          "sigma-comfort-50-cf115-red-4.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-comfort-50-cf212-grace",
+      "brand": "sigma",
+      "match": "^sigma\\s+comfort\\s+50\\s+cf212",
+      "colors": {
+        "red": [
+          "sigma-comfort-50-cf212-grace-red-1.webp",
+          "sigma-comfort-50-cf212-grace-red-2.webp",
+          "sigma-comfort-50-cf212-grace-red-3.webp",
+          "sigma-comfort-50-cf212-grace-red-4.webp",
+          "sigma-comfort-50-cf212-grace-red-5.webp"
+        ],
+        "black": [
+          "sigma-comfort-50-cf212-grace-black-1.webp",
+          "sigma-comfort-50-cf212-grace-black-2.webp",
+          "sigma-comfort-50-cf212-grace-black-3.webp",
+          "sigma-comfort-50-cf212-grace-black-4.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-comfort-50-cf211-optima",
+      "brand": "sigma",
+      "match": "^sigma\\s+comfort\\s+50\\s+cf211",
+      "colors": {
+        "red": [
+          "sigma-comfort-50-cf211-optima-red-1.webp"
+        ],
+        "black": [
+          "sigma-comfort-50-cf211-optima-black-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-comfort-50-shell-duo",
+      "brand": "sigma",
+      "match": "^sigma\\s+comfort\\s+50\\s+shell\\s+duo",
+      "colors": {
+        "black": [
+          "sigma-comfort-50-shell-duo-black-1.webp",
+          "sigma-comfort-50-shell-duo-black-2.webp",
+          "sigma-comfort-50-shell-duo-black-3.webp",
+          "sigma-comfort-50-shell-duo-black-4.webp"
+        ],
+        "black-red": [
+          "sigma-comfort-50-shell-duo-black-red-1.webp",
+          "sigma-comfort-50-shell-duo-black-red-2.webp",
+          "sigma-comfort-50-shell-duo-black-red-3.webp",
+          "sigma-comfort-50-shell-duo-black-red-4.webp"
+        ]
+      }
+    },
+    {
+      "id": "sigma-x-treme-pq57",
+      "brand": "sigma",
+      "match": "^sigma\\s+x-treme\\s+pq57",
+      "any": [
+        "sigma-x-treme-pq57-any-1.webp",
+        "sigma-x-treme-pq57-any-2.webp",
+        "sigma-x-treme-pq57-any-3.webp",
+        "sigma-x-treme-pq57-any-4.webp"
+      ]
+    },
+    {
+      "id": "sigma-x-treme-pq58",
+      "brand": "sigma",
+      "match": "^sigma\\s+x-treme\\s+pq58",
+      "any": [
+        "sigma-x-treme-pq58-any-1.webp",
+        "sigma-x-treme-pq58-any-2.webp",
+        "sigma-x-treme-pq58-any-3.webp",
+        "sigma-x-treme-pq58-any-4.webp"
+      ]
+    }
+  ]
+}
