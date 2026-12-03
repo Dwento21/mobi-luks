@@ -42,4 +42,10 @@ const paymentSessionRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, 
 // Відгуки клієнтів: на сайті показуємо лише схвалені (status = published); нові потрапляють як pending.
 const reviewSubmitRateLimit = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, label: 'review-submit' });
 
-export { loginRateLimiter, registerRateLimiter, orderRateLimiter, paymentSessionRateLimiter, reviewSubmitRateLimit };
+export {
+  loginRateLimiter,
+  registerRateLimiter,
+  orderRateLimiter,
+  paymentSessionRateLimiter,
+  reviewSubmitRateLimit,
+};

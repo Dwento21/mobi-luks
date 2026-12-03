@@ -3,7 +3,14 @@
  */
 import crypto from 'node:crypto';
 import { jwtVerify, SignJWT } from 'jose';
-import { authCookieName, csrfCookieName, csrfHeaderName, authCookieMaxAgeMs, isProduction, jwtSecretKey } from './config.js';
+import {
+  authCookieName,
+  csrfCookieName,
+  csrfHeaderName,
+  authCookieMaxAgeMs,
+  isProduction,
+  jwtSecretKey,
+} from './config.js';
 
 async function signToken(payload) {
   if (!jwtSecretKey) throw new Error('JWT secret is not configured');
@@ -177,4 +184,15 @@ function toAuthPayload(userRecord) {
   };
 }
 
-export { signToken, verifyToken, hashPassword, verifyPassword, setSessionCookies, clearSessionCookies, ensureSessionCsrfCookie, requireCsrf, extractAuthToken, toAuthPayload };
+export {
+  signToken,
+  verifyToken,
+  hashPassword,
+  verifyPassword,
+  setSessionCookies,
+  clearSessionCookies,
+  ensureSessionCsrfCookie,
+  requireCsrf,
+  extractAuthToken,
+  toAuthPayload,
+};

@@ -97,4 +97,19 @@ function createHttpError(message, statusCode = 400) {
   return error;
 }
 
-export { toNumber, normalizeEmail, normalizePhone, isLikelyEmail, isLikelyPhone, createNumericCode, parseProductId, slugifyName, hashResetToken, sanitizeArray, uniqueStringArray, parseSpecs, jsonSafe, createHttpError };
+export {
+  toNumber,
+  normalizeEmail,
+  normalizePhone,
+  isLikelyEmail,
+  isLikelyPhone,
+  createNumericCode,
+  parseProductId,
+  slugifyName,
+  hashResetToken,
+  sanitizeArray,
+  uniqueStringArray,
+  parseSpecs,
+  jsonSafe,
+  createHttpError,
+};

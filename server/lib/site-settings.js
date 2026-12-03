@@ -244,7 +244,13 @@ export function createSiteSettingsService({ prisma }) {
     };
   }
 
-  return { getHomePageSettings, saveHomePageSettings, getPromotionsSettings, savePromotionsSettings, resolvePromoConfig };
+  return {
+    getHomePageSettings,
+    saveHomePageSettings,
+    getPromotionsSettings,
+    savePromotionsSettings,
+    resolvePromoConfig,
+  };
 }
 
 export { normalizePromoCodeInput, normalizePromoDiscountPercent };

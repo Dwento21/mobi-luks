@@ -5,7 +5,17 @@ import express from 'express';
 import { getCategoryAliasCandidates, normalizeCategoryCollection } from '../../lib/category.js';
 import { annotateProducts, loadVariantGroups, productVariants } from '../variant-groups.js';
 import { jsonSafe } from '../lib/common.js';
-import { getMultiQueryValues, parseNumericFromText, parseBooleanLike, hasIntersection, matchesBooleanFilter, normalizeProductForAdvancedFilters, matchesTextOptions, matchesAvailabilityFilter, buildProductOrderBy } from '../lib/product-filters.js';
+import {
+  getMultiQueryValues,
+  parseNumericFromText,
+  parseBooleanLike,
+  hasIntersection,
+  matchesBooleanFilter,
+  normalizeProductForAdvancedFilters,
+  matchesTextOptions,
+  matchesAvailabilityFilter,
+  buildProductOrderBy,
+} from '../lib/product-filters.js';
 
 export function createProductsRouter({ ensurePhysicalStoresSeeded, prisma }) {
   const router = express.Router();

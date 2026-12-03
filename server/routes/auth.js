@@ -4,8 +4,25 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import { frontendUrl, jwtSecret, resetTokenTtlMinutes, emailRegex, isProduction } from '../lib/config.js';
-import { normalizeEmail, normalizePhone, isLikelyEmail, isLikelyPhone, createNumericCode, hashResetToken, jsonSafe } from '../lib/common.js';
-import { signToken, hashPassword, verifyPassword, setSessionCookies, clearSessionCookies, ensureSessionCsrfCookie, requireCsrf, toAuthPayload } from '../lib/security.js';
+import {
+  normalizeEmail,
+  normalizePhone,
+  isLikelyEmail,
+  isLikelyPhone,
+  createNumericCode,
+  hashResetToken,
+  jsonSafe,
+} from '../lib/common.js';
+import {
+  signToken,
+  hashPassword,
+  verifyPassword,
+  setSessionCookies,
+  clearSessionCookies,
+  ensureSessionCsrfCookie,
+  requireCsrf,
+  toAuthPayload,
+} from '../lib/security.js';
 import { loginRateLimiter, registerRateLimiter } from '../lib/rate-limit.js';
 
 async function deliverPasswordResetInstructions({ channel, target, resetUrl, oneTimeCode }) {

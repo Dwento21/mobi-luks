@@ -1,14 +1,35 @@
 /**
  * Створення замовлень: чернетка з кошика, ціни, промокод, збереження в БД, журнал платежів.
  */
-import { getDeliveryCost, normalizeDeliveryMethodKey, calculateCartSubtotal, calculateDiscountAmount } from '../../lib/commerce.js';
+import {
+  getDeliveryCost,
+  normalizeDeliveryMethodKey,
+  calculateCartSubtotal,
+  calculateDiscountAmount,
+} from '../../lib/commerce.js';
 import { roundCurrency } from '../../lib/utils.js';
-import { createPaymentProviderService, PAYMENT_PROVIDER, PAYMENT_STATUS, REFUND_STATUS } from '../payment-provider.js';
+import {
+  createPaymentProviderService,
+  PAYMENT_PROVIDER,
+  PAYMENT_STATUS,
+  REFUND_STATUS,
+} from '../payment-provider.js';
 import { ORDER_STATUS_PENDING, ONLINE_PAYMENT_PROVIDER } from './config.js';
-import { normalizePaymentMethodKey, isOnlinePaymentMethod, normalizePaymentProvider, normalizePaymentStatus, normalizeRefundStatus } from './order-status.js';
+import {
+  normalizePaymentMethodKey,
+  isOnlinePaymentMethod,
+  normalizePaymentProvider,
+  normalizePaymentStatus,
+  normalizeRefundStatus,
+} from './order-status.js';
 import { toNumber, normalizeEmail, normalizePhone, parseProductId, createHttpError } from './common.js';
 import { serializeCartItems, normalizeVariantOption, buildResolvedCartItem } from './cart.js';
-import { generateOrderNumber, isNovaPoshtaMethod, buildIdempotentOrderNumber, serializeShippingData } from './order-helpers.js';
+import {
+  generateOrderNumber,
+  isNovaPoshtaMethod,
+  buildIdempotentOrderNumber,
+  serializeShippingData,
+} from './order-helpers.js';
 import { decrementProductStockForItem } from './order-stock.js';
 
 export function createOrderService({ prisma, resolvePromoConfig }) {
@@ -328,5 +349,11 @@ export function createOrderService({ prisma, resolvePromoConfig }) {
     return createdOrder;
   }
 
-  return { recordPaymentLog, validateDraftStockForFulfillment, refundPendingPaymentWithoutOrder, buildOrderDraftFromPayload, persistOrderFromDraft };
+  return {
+    recordPaymentLog,
+    validateDraftStockForFulfillment,
+    refundPendingPaymentWithoutOrder,
+    buildOrderDraftFromPayload,
+    persistOrderFromDraft,
+  };
 }

@@ -225,4 +225,14 @@ function buildProductOrderBy(sortValue) {
   return [{ created_at: 'desc' }];
 }
 
-export { getMultiQueryValues, parseNumericFromText, parseBooleanLike, hasIntersection, matchesBooleanFilter, normalizeProductForAdvancedFilters, matchesTextOptions, matchesAvailabilityFilter, buildProductOrderBy };
+export {
+  getMultiQueryValues,
+  parseNumericFromText,
+  parseBooleanLike,
+  hasIntersection,
+  matchesBooleanFilter,
+  normalizeProductForAdvancedFilters,
+  matchesTextOptions,
+  matchesAvailabilityFilter,
+  buildProductOrderBy,
+};

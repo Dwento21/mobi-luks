@@ -22,14 +22,24 @@ import { createStoresRouter } from './routes/stores.js';
 import { createReviewsRouter } from './routes/reviews.js';
 import { createFavoritesRouter } from './routes/favorites.js';
 import { createOrdersRouter } from './routes/orders.js';
-import { createAdminProductsRouter } from './routes/admin-products.js';
-import { createAdminOrdersRouter } from './routes/admin-orders.js';
-import { createAdminDashboardRouter } from './routes/admin-dashboard.js';
-import { createOneCRouter } from './routes/onec.js';
-import { createAdminSettingsRouter } from './routes/admin-settings.js';
 import { createPaymentsRouter } from './routes/payments.js';
 import { createLiqPayWebhookRouter } from './routes/liqpay-webhook.js';
 import { createNovaPoshtaRouter } from './routes/novaposhta.js';
+import { createOneCRouter } from './routes/onec.js';
+import { createAdminProductsRouter } from './routes/admin-products.js';
+import { createAdminOrdersRouter } from './routes/admin-orders.js';
+import { createAdminDashboardRouter } from './routes/admin-dashboard.js';
+import { createAdminSettingsRouter } from './routes/admin-settings.js';
+
+// Змінні оточення завантажує ./lib/config.js (імпортується першим із наших модулів).
+
+if (!process.env.DATABASE_URL) {
+  console.error('[server] DATABASE_URL is not configured');
+}
+
+if (!jwtSecret) {
+  console.error('[server] JWT_SECRET is not configured');
+}
 
 const { Pool } = pg;
 const pool = new Pool({
@@ -64,54 +74,44 @@ app.use((req, res, next) => {
   next();
 });
 
-// --- Сервіси (залежності передаються явно) ---
-const { getHomePageSettings, saveHomePageSettings, getPromotionsSettings, savePromotionsSettings, resolvePromoConfig } = createSiteSettingsService({
-  prisma,
-});
+// --- Сервіси: залежності передаються явно, без глобального стану ---
 const basODataSyncService = createBasODataSyncService({
   prisma,
   stores: PHYSICAL_STORES,
   logger: console,
 });
+const {
+  getHomePageSettings,
+  saveHomePageSettings,
+  getPromotionsSettings,
+  savePromotionsSettings,
+  resolvePromoConfig,
+} = createSiteSettingsService({ prisma });
 const { notifyPickupOrderEvent } = createTelegramService({ prisma });
 const { requireAuth } = createAuthGuards({ prisma });
 const { ensurePhysicalStoresSeeded, syncInventoryFromOneC } = createInventoryService({ prisma });
-const { recordPaymentLog, validateDraftStockForFulfillment, refundPendingPaymentWithoutOrder, buildOrderDraftFromPayload, persistOrderFromDraft } = createOrderService({
-  prisma,
-  resolvePromoConfig,
-});
+const {
+  recordPaymentLog,
+  validateDraftStockForFulfillment,
+  refundPendingPaymentWithoutOrder,
+  buildOrderDraftFromPayload,
+  persistOrderFromDraft,
+} = createOrderService({ prisma, resolvePromoConfig });
 const { applyOrderCancellationFlow } = createOrderCancellationService({
   notifyPickupOrderEvent,
   prisma,
   recordPaymentLog,
 });
 
-if (!process.env.DATABASE_URL) {
-  console.error('[server] DATABASE_URL is not configured');
-}
-
-if (!jwtSecret) {
-  console.error('[server] JWT_SECRET is not configured');
-}
-
-app.use(createAdminProductsRouter({ prisma, requireAuth }));
-
-app.use(createAuthRouter({ prisma, requireAuth }));
-
+// --- Маршрути. Усередині роутерів порядок збережено; між роутерами шляхи не перетинаються. ---
 app.use(createSystemRouter({ prisma }));
-
+app.use(createAuthRouter({ prisma, requireAuth }));
 app.use(createSiteRouter({ getHomePageSettings, prisma, resolvePromoConfig }));
-
 app.use(createProductsRouter({ ensurePhysicalStoresSeeded, prisma }));
-
 app.use(createStoresRouter({ ensurePhysicalStoresSeeded, prisma }));
-
 app.use(createOneCRouter({ ensurePhysicalStoresSeeded, prisma, syncInventoryFromOneC }));
-
 app.use(createReviewsRouter({ prisma, requireAuth }));
-
 app.use(createFavoritesRouter({ prisma, requireAuth }));
-
 app.use(createOrdersRouter({
   applyOrderCancellationFlow,
   buildOrderDraftFromPayload,
@@ -121,7 +121,7 @@ app.use(createOrdersRouter({
   recordPaymentLog,
   requireAuth,
 }));
-
+app.use(createAdminProductsRouter({ prisma, requireAuth }));
 app.use(createAdminOrdersRouter({
   applyOrderCancellationFlow,
   notifyPickupOrderEvent,
@@ -129,9 +129,7 @@ app.use(createAdminOrdersRouter({
   recordPaymentLog,
   requireAuth,
 }));
-
 app.use(createAdminDashboardRouter({ prisma, requireAuth }));
-
 app.use(createAdminSettingsRouter({
   basODataSyncService,
   getHomePageSettings,
@@ -140,9 +138,7 @@ app.use(createAdminSettingsRouter({
   saveHomePageSettings,
   savePromotionsSettings,
 }));
-
 app.use(createPaymentsRouter({ buildOrderDraftFromPayload, prisma, recordPaymentLog }));
-
 app.use(createLiqPayWebhookRouter({
   notifyPickupOrderEvent,
   persistOrderFromDraft,
@@ -151,7 +147,6 @@ app.use(createLiqPayWebhookRouter({
   refundPendingPaymentWithoutOrder,
   validateDraftStockForFulfillment,
 }));
-
 app.use(createNovaPoshtaRouter());
 
 async function startServer() {
@@ -200,4 +195,3 @@ const shutdown = async () => {
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
-

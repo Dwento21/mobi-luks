@@ -113,4 +113,10 @@ function buildResolvedCartItem(product, item) {
   };
 }
 
-export { serializeCartItems, normalizeVariantOption, getProductVariants, getVariantStockQuantity, buildResolvedCartItem };
+export {
+  serializeCartItems,
+  normalizeVariantOption,
+  getProductVariants,
+  getVariantStockQuantity,
+  buildResolvedCartItem,
+};

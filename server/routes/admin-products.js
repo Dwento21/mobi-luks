@@ -4,7 +4,15 @@
 import express from 'express';
 import { getCategoryAliasCandidates } from '../../lib/category.js';
 import { persistProductImages } from '../product-image-storage.js';
-import { toNumber, parseProductId, slugifyName, sanitizeArray, uniqueStringArray, parseSpecs, jsonSafe } from '../lib/common.js';
+import {
+  toNumber,
+  parseProductId,
+  slugifyName,
+  sanitizeArray,
+  uniqueStringArray,
+  parseSpecs,
+  jsonSafe,
+} from '../lib/common.js';
 import { requireCsrf } from '../lib/security.js';
 import { requireAdmin } from '../lib/auth-guards.js';
 
