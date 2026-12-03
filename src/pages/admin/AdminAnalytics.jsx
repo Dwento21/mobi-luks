@@ -18,7 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatUAH } from '@/lib/currency';
 import { fetchAdminAnalyticsData } from '@/lib/storeApi';
 
-const COLORS = ['#f97316', '#2563eb', '#16a34a', '#7c3aed', '#dc2626'];
+const COLORS = ['#ff5722', '#2563eb', '#16a34a', '#7c3aed', '#dc2626'];
 
 export default function AdminAnalytics() {
   const [isLoading, setIsLoading] = useState(true);

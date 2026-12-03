@@ -317,7 +317,7 @@ export default function Layout() {
 
         <Link to="/" className="flex items-center gap-2 sm:gap-3 shrink-0" aria-label="Мобі-Люкс — на головну">
           <img src="/images/logo.svg" alt="" className="h-8 sm:h-10 w-auto" />
-          <span className="text-[1.35rem] sm:text-[2.15rem] font-black tracking-[-0.03em] text-zinc-950">
+          <span className="font-heading text-[1.1rem] sm:text-[1.75rem] font-extrabold uppercase tracking-tight text-black">
               Мобі-Люкс
           </span>
         </Link>
@@ -529,7 +529,7 @@ export default function Layout() {
           <div>
             <Link to="/" className="flex items-center gap-2 text-white mb-4">
               <img src="/images/logo.svg" alt="" className="h-8 w-auto" />
-              <span className="text-xl font-bold tracking-tight">Мобі-Люкс</span>
+              <span className="font-heading text-lg font-extrabold uppercase tracking-tight">Мобі-Люкс</span>
             </Link>
             <p className="text-sm mb-4">Світ мобільного спілкування.</p>
             <div className="flex items-center gap-2 text-sm">

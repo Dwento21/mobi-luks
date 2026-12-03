@@ -568,7 +568,7 @@ export default function Checkout() {
         <div className="container mx-auto px-4 h-16 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
             <img src="/images/logo.svg" alt="" className="h-8 w-auto" />
-          <span className="text-xl font-bold tracking-tight hidden sm:block">Мобі-Люкс</span>
+          <span className="font-heading text-lg font-extrabold uppercase tracking-tight hidden sm:block">Мобі-Люкс</span>
           </Link>
           <div className="flex items-center gap-2 text-sm font-medium text-zinc-600">
             <Lock className="w-4 h-4 text-green-600" />
