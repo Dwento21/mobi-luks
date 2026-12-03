@@ -91,7 +91,7 @@ async function collectSamsung(entry) {
     if (byColor[key]) continue;
     const html = link === seed.pathname ? seedHtml : await fetchText(`${seed.origin}${link}`);
     const thumb = html.match(/p6pim\/[a-z]+\/sm-[a-z0-9]+\/gallery\/[^"\\ ?]*thumb-\d+/);
-    if (thumb) byColor[key] = [`https://images.samsung.com/is/image/samsung/${thumb[0]}`];
+    if (thumb) byColor[key] = [`https://images.samsung.com/is/image/samsung/${thumb[0]}?wid=1000&hei=1000&fmt=png-alpha`];
   }
   return byColor;
 }

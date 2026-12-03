@@ -20,7 +20,7 @@ import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { toast } from 'sonner';
 import { getCartItems, removeFromCart, subscribeToCartUpdates, updateCartItemQuantity } from '@/lib/cart';
-import { FREE_NOVA_POSHTA_THRESHOLD, calculateCartSubtotal, calculateDiscountAmount } from '@/lib/commerce';
+import { calculateCartSubtotal, calculateDiscountAmount } from '@/lib/commerce';
 import { formatUAH } from '@/lib/currency';
 import { clearAppliedPromo, getAppliedPromo, setAppliedPromo, subscribeToPromoUpdates } from '@/lib/promo';
 import { isAccessoriesCategory, resolveCategoryAlias } from '@/lib/category';
@@ -113,19 +113,17 @@ export default function Cart() {
         const categories = await fetchProductCategories().catch(() => []);
         const accessoriesCategory = resolveCategoryAlias(categories, 'accessories');
         const currentIds = new Set(cartItems.map((item) => Number(item.productId)));
-        const [accessories, fallback] = await Promise.all([
-          fetchProductsPage(
-            accessoriesCategory ? { category: accessoriesCategory } : {},
-            { page: 1, pageSize: accessoriesCategory ? 6 : 24, sort: 'popular' },
-          ),
-          fetchProductsPage({}, { page: 1, pageSize: 8, sort: 'popular' }),
-        ]);
+        // Лише аксесуари (чохли, скло): телефони «до телефону» не пропонуємо. Поки аксесуарів немає — блок не показується.
+        const accessories = await fetchProductsPage(
+          accessoriesCategory ? { category: accessoriesCategory } : {},
+          { page: 1, pageSize: accessoriesCategory ? 6 : 24, sort: 'popular' },
+        );
 
         const accessoryProducts = accessoriesCategory
           ? accessories.products
           : accessories.products.filter((product) => isAccessoriesCategory(product.category));
 
-        const merged = [...accessoryProducts, ...fallback.products]
+        const merged = [...accessoryProducts]
           .filter((product, index, all) => all.findIndex((candidate) => candidate.id === product.id) === index)
           .filter((product) => !currentIds.has(Number(product.id)))
           .slice(0, 3);
@@ -150,7 +148,6 @@ export default function Cart() {
   const discountPercent = appliedPromo?.discountPercent || 0;
   const discountAmount = useMemo(() => calculateDiscountAmount(subtotal, discountPercent), [subtotal, discountPercent]);
   const total = subtotal - discountAmount;
-  const hasFreeNovaPoshtaDelivery = subtotal >= FREE_NOVA_POSHTA_THRESHOLD;
   const itemsCount = cartItems.reduce((acc, item) => acc + item.quantity, 0);
 
   const updateQuantity = (item, newQuantity) => {
@@ -285,7 +282,7 @@ export default function Cart() {
                             <div className="flex items-center border border-zinc-200 rounded-lg bg-white">
                               <button
                                 onClick={() => updateQuantity(item, item.quantity - 1)}
-                                className="w-8 h-8 flex items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-l-lg transition-colors disabled:opacity-50"
+                                className="w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-l-lg transition-colors disabled:opacity-50"
                                 disabled={item.quantity <= 1}
                               >
                                 <Minus className="w-3 h-3" />
@@ -294,13 +291,13 @@ export default function Cart() {
                                 type="number"
                                 value={item.quantity}
                                 onChange={(e) => updateQuantity(item, parseInt(e.target.value, 10) || 1)}
-                                className="w-10 h-8 text-center text-sm font-medium text-zinc-900 border-x border-zinc-200 focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none m-0 p-0"
+                                className="w-12 h-10 sm:w-10 sm:h-8 text-center text-sm font-medium text-zinc-900 border-x border-zinc-200 focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none m-0 p-0"
                                 min="1"
                                 max={maxQuantity}
                               />
                               <button
                                 onClick={() => updateQuantity(item, item.quantity + 1)}
-                                className="w-8 h-8 flex items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-r-lg transition-colors disabled:opacity-50"
+                                className="w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-r-lg transition-colors disabled:opacity-50"
                                 disabled={item.quantity >= maxQuantity}
                               >
                                 <Plus className="w-3 h-3" />
@@ -371,15 +368,6 @@ export default function Cart() {
                       <span className="font-medium">-{formatUAH(discountAmount)}</span>
                     </div>
                   ) : null}
-
-                  <div className="flex justify-between text-zinc-600">
-                    <span>Доставка</span>
-                    <span className="font-medium text-zinc-900 text-right">
-                      {hasFreeNovaPoshtaDelivery
-                        ? 'Нова Пошта — безкоштовно'
-                        : `Нова Пошта — безкоштовно від ${formatUAH(FREE_NOVA_POSHTA_THRESHOLD)}`}
-                    </span>
-                  </div>
                 </div>
 
                 <Separator className="my-6" />

@@ -34,8 +34,28 @@ export function variantColor(product) {
   return parsed ? parsed[0] : '';
 }
 
+/**
+ * Чиста назва моделі для картки каталогу: без пам'яті й кольору ("Samsung A57 5G 8/256 awesome navy" -> "Samsung Galaxy A57 5G").
+ * Пам'ять і колір вибираються на сторінці товару.
+ */
+export function modelDisplayName(name) {
+  const text = String(name || '').replace(/\s+/g, ' ').trim();
+  let result;
+  const withMemory = text.match(/^(.*?)\s*\b(\d{1,2})\s*\/\s*(\d{2,4})\s*(?:gb|гб|g(?![a-z]))?(?:\s|$)(.*)$/i);
+  if (withMemory) {
+    result = withMemory[1].trim();
+    // "A27 8/256 5G black": 5G стоїть після пам'яті - лишаємо в назві моделі
+    if (/\b5g\b/i.test(withMemory[4]) && !/\b5g\b/i.test(result)) result += ' 5G';
+  } else {
+    result = text.replace(COLOR_GROUP, ' ').replace(/\s*-\s*(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  // Samsung A/M/S-серії офіційно називаються Galaxy
+  result = result.replace(/^Samsung\s+(?=[AMS]\d)/i, 'Samsung Galaxy ');
+  return result || text;
+}
+
 const CACHE_TTL_MS = 30_000;
-let cache = { at: 0, byModel: new Map(), hiddenModelIds: [], hiddenColorIds: [] };
+let cache = { at: 0, byModel: new Map(), hiddenModelIds: [], hiddenColorIds: [], modelCountByBrand: new Map() };
 
 const byIdAsc = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -49,7 +69,7 @@ export async function loadVariantGroups(prisma) {
 
   const rows = await prisma.product.findMany({
     where: { is_active: true },
-    select: { id: true, slug: true, name: true, colors: true, price: true, stock_quantity: true, image_url: true },
+    select: { id: true, slug: true, name: true, brand: true, colors: true, price: true, stock_quantity: true, image_url: true },
     orderBy: { id: 'asc' },
   });
 
@@ -62,6 +82,7 @@ export async function loadVariantGroups(prisma) {
       id: row.id,
       slug: row.slug || String(row.id),
       name: row.name,
+      brand: row.brand,
       colorKey,
       memory,
       color: variantColor(row),
@@ -86,7 +107,14 @@ export async function loadVariantGroups(prisma) {
     }
   }
 
-  cache = { at: Date.now(), byModel, hiddenModelIds, hiddenColorIds };
+  // скільки МОДЕЛЕЙ (а не кольорових варіантів) у кожного бренду
+  const modelCountByBrand = new Map();
+  for (const members of byModel.values()) {
+    const brand = members[0].brand;
+    if (brand) modelCountByBrand.set(brand, (modelCountByBrand.get(brand) || 0) + 1);
+  }
+
+  cache = { at: Date.now(), byModel, hiddenModelIds, hiddenColorIds, modelCountByBrand };
   return cache;
 }
 
@@ -96,4 +124,27 @@ export async function productVariants(prisma, product) {
   const members = byModel.get(variantKeys(product.name).modelKey) || [];
   if (members.length < 2) return [];
   return [...members].sort(byIdAsc).map(({ id, slug, color, memory, price, stock, image }) => ({ id, slug, color, memory, price, stock, image }));
+}
+
+/**
+ * Додає до товарів поля для картки каталогу: model_name, color_count, price_from (від якої ціни є в наявності).
+ * Без пам'яті в назві: вона вибирається на сторінці товару.
+ */
+export async function annotateProducts(prisma, products) {
+  const { byModel } = await loadVariantGroups(prisma);
+  return products.map((product) => {
+    const members = byModel.get(variantKeys(product.name).modelKey) || [];
+    const colors = new Set(members.map((member) => String(member.color || '').toLowerCase()).filter(Boolean));
+    const inStock = members.filter((member) => member.stock > 0 && member.price > 0);
+    const pool = inStock.length ? inStock : members.filter((member) => member.price > 0);
+    const priceFrom = pool.length ? Math.min(...pool.map((member) => member.price)) : null;
+    const memories = new Set(members.map((member) => member.memory).filter(Boolean));
+    return {
+      ...product,
+      model_name: modelDisplayName(product.name),
+      color_count: colors.size || 1,
+      memory_count: memories.size,
+      price_from: priceFrom,
+    };
+  });
 }

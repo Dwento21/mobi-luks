@@ -7,7 +7,6 @@ import {
   Phone,
   ShieldCheck,
   Truck,
-  Smartphone,
   User,
   LayoutDashboard,
   LogOut,
@@ -234,7 +233,7 @@ export default function Layout() {
       </div>
 
       <header className="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-zinc-200">
-        <div className="container mx-auto px-6 md:px-7 xl:px-9 h-16 flex items-center gap-4">
+        <div className="container mx-auto px-4 sm:px-6 md:px-7 xl:px-9 min-h-14 sm:min-h-16 py-2 sm:py-0 flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-2 sm:gap-4">
           <div className="flex items-center gap-4 md:hidden shrink-0">
             <Sheet>
               <SheetTrigger render={<Button variant="ghost" size="icon" className="-ml-2" />}>
@@ -316,11 +315,9 @@ export default function Layout() {
             </Sheet>
           </div>
 
-        <Link to="/" className="flex items-center gap-3 shrink-0">
-          <div className="bg-orange-500 text-white p-2 rounded-2xl shadow-sm shadow-orange-500/20">
-            <Smartphone className="w-5 h-5" />
-          </div>
-          <span className="text-[2rem] sm:text-[2.15rem] font-black tracking-[-0.03em] text-zinc-950 drop-shadow-[0_2px_10px_rgba(249,115,22,0.16)]">
+        <Link to="/" className="flex items-center gap-2 sm:gap-3 shrink-0" aria-label="Мобі-Люкс — на головну">
+          <img src="/images/logo.svg" alt="" className="h-8 sm:h-10 w-auto" />
+          <span className="text-[1.35rem] sm:text-[2.15rem] font-black tracking-[-0.03em] text-zinc-950">
               Мобі-Люкс
           </span>
         </Link>
@@ -393,7 +390,7 @@ export default function Layout() {
             Товари в магазинах
           </Link>
 
-          <form onSubmit={submitSearch} ref={searchBoxRef} className="hidden sm:flex flex-[0_1_560px] items-center gap-2 min-w-0 ml-auto">
+          <form onSubmit={submitSearch} ref={searchBoxRef} className="flex order-last basis-full sm:order-none sm:basis-auto sm:flex-[0_1_560px] items-center gap-2 min-w-0 sm:ml-auto">
             <div className="relative flex-1 min-w-0">
               <Search className="w-4 h-4 text-orange-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <Input
@@ -403,7 +400,7 @@ export default function Layout() {
                   if (searchValue.trim().length >= 2) setIsSearchSuggestionsOpen(true);
                 }}
                 placeholder="Пошук товарів..."
-                className="h-10 w-full rounded-2xl border-orange-100 bg-white/95 pl-9 shadow-sm"
+                className="h-11 sm:h-10 w-full rounded-2xl border-orange-100 bg-white/95 pl-9 text-base sm:text-sm shadow-sm"
               />
               {isSearchSuggestionsOpen && searchValue.trim().length >= 2 ? (
                 <div className="absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl">
@@ -444,7 +441,7 @@ export default function Layout() {
                 </div>
               ) : null}
             </div>
-          <Button type="submit" className="h-10 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white shrink-0 shadow-sm shadow-orange-500/20">
+          <Button type="submit" className="hidden sm:inline-flex h-10 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white shrink-0 shadow-sm shadow-orange-500/20">
             Знайти
           </Button>
           </form>
@@ -457,7 +454,7 @@ export default function Layout() {
               </Badge>
             </Link>
 
-            <Link to="/compare" className="relative p-2 hover:bg-zinc-100 rounded-lg transition-colors inline-flex items-center justify-center">
+            <Link to="/compare" className="relative p-2 hover:bg-zinc-100 rounded-lg transition-colors hidden md:inline-flex items-center justify-center">
               <Scale className="w-5 h-5" />
               {compareCount > 0 ? (
                 <Badge className="absolute top-0 right-0 h-5 min-w-5 px-1 flex items-center justify-center p-0 bg-zinc-900 hover:bg-zinc-900">
@@ -531,10 +528,8 @@ export default function Layout() {
         <div className="container mx-auto px-5 md:px-6 xl:px-8 grid grid-cols-1 md:grid-cols-4 gap-8">
           <div>
             <Link to="/" className="flex items-center gap-2 text-white mb-4">
-              <div className="bg-orange-500 text-white p-1.5 rounded-lg">
-                <Smartphone className="w-5 h-5" />
-              </div>
-                  <span className="text-xl font-bold tracking-tight">Мобі-Люкс</span>
+              <img src="/images/logo.svg" alt="" className="h-8 w-auto" />
+              <span className="text-xl font-bold tracking-tight">Мобі-Люкс</span>
             </Link>
             <p className="text-sm mb-4">Світ мобільного спілкування.</p>
             <div className="flex items-center gap-2 text-sm">

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Loader2, Smartphone } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -49,9 +49,7 @@ export default function ForgotPassword() {
     <div className="min-h-[80vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8 bg-zinc-50">
       <div className="max-w-md w-full space-y-8 bg-white p-8 rounded-3xl shadow-sm border border-zinc-200">
         <div className="text-center">
-          <div className="mx-auto w-12 h-12 bg-orange-500 text-white rounded-xl flex items-center justify-center mb-4">
-            <Smartphone className="w-6 h-6" />
-          </div>
+          <img src="/images/logo.svg" alt="Мобі-Люкс" className="mx-auto h-12 w-auto mb-4" />
           <h2 className="text-3xl font-bold text-zinc-900">Забули пароль?</h2>
           <p className="mt-2 text-sm text-zinc-500">Введіть email або телефон, щоб отримати одноразовий токен/код для скидання.</p>
         </div>

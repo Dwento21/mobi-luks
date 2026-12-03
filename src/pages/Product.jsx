@@ -671,12 +671,12 @@ export default function Product() {
   const canCollapseSpecs = specGroups.reduce((sum, group) => sum + group.rows.length, 0) > 7;
   const ratingValue = reviewData.count ? reviewData.average : Number(product.rating || 0);
   const ratingCount = reviewData.count || product.reviews || 0;
-  const optionButtonClass = (selected, available) => `px-3.5 py-1.5 rounded-lg border text-sm font-medium transition-all ${
+  const optionButtonClass = (selected, available) => `min-h-[44px] px-4 py-2 sm:min-h-0 sm:px-3.5 sm:py-1.5 rounded-lg border text-sm font-medium transition-all ${
     selected ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-400'
   } ${available ? '' : 'line-through opacity-55 decoration-2 decoration-red-500'}`;
 
   return (
-    <div className="container mx-auto px-4 py-6">
+    <div className="container mx-auto px-4 py-6 pb-24 lg:pb-6">
       <div className="flex items-center gap-2 text-sm text-zinc-500 mb-4">
         <Link to="/" className="hover:text-zinc-900">Головна</Link>
         <ChevronRight className="w-4 h-4" />
@@ -767,11 +767,13 @@ export default function Product() {
 
         <div className="flex flex-col gap-5 lg:max-w-[460px]">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-            <button type="button" onClick={() => scrollToSection('reviews')} className="flex items-center gap-1 hover:text-orange-600">
-              <Star className="w-4 h-4 fill-yellow-400 text-yellow-400" />
-              <span className="font-bold text-zinc-900">{Number(ratingValue || 0).toFixed(1)}</span>
-              <span className="text-zinc-500">({ratingCount} відгуків)</span>
-            </button>
+            {ratingCount > 0 ? (
+              <button type="button" onClick={() => scrollToSection('reviews')} className="flex items-center gap-1 hover:text-orange-600">
+                <Star className="w-4 h-4 fill-yellow-400 text-yellow-400" />
+                <span className="font-bold text-zinc-900">{Number(ratingValue || 0).toFixed(1)}</span>
+                <span className="text-zinc-500">({ratingCount} відгуків)</span>
+              </button>
+            ) : null}
             <div className={`flex items-center gap-1 font-medium ${canOrderSelectedVariant ? 'text-green-600' : 'text-red-500'}`}>
               <Check className="w-4 h-4" /> {canOrderSelectedVariant ? 'В наявності' : 'Немає в наявності'}
             </div>
@@ -1082,6 +1084,30 @@ export default function Product() {
             </div>
           </div>
         </section>
+      </div>
+
+      {/* Липка панель купівлі на телефоні: ціна й кнопка завжди під рукою */}
+      <div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-3 border-t border-zinc-200 bg-white/95 px-4 py-3 shadow-[0_-4px_16px_rgba(0,0,0,0.08)] backdrop-blur lg:hidden" style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}>
+        <div className="min-w-0">
+          <div className="text-xl font-bold leading-tight text-zinc-900">{formatUAH(currentPrice)}</div>
+          {product.oldPrice ? <div className="text-xs text-zinc-400 line-through">{formatUAH(product.oldPrice)}</div> : null}
+        </div>
+        <Button
+          size="lg"
+          disabled={!canOrderSelectedVariant}
+          onClick={() => {
+            addToCart(selectedVariantProduct, {
+              color: selectedColor || null,
+              storage: selectedStorage || null,
+              variantSku: selectedVariantSku,
+              variantName: selectedVariantName,
+            });
+            toast.success(`${product.name} додано до кошика`);
+          }}
+          className="h-12 flex-1 rounded-xl bg-orange-500 text-base font-semibold text-white hover:bg-orange-600 disabled:opacity-60"
+        >
+          {canOrderSelectedVariant ? 'Купити' : 'Немає в наявності'}
+        </Button>
       </div>
     </div>
   );

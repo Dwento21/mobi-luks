@@ -3,7 +3,7 @@
  * onec_offer_stocks: одна позиція (товар або товар#характеристика, напр. IMEI) у магазині.
  */
 import { Prisma } from '@prisma/client';
-import { HIDE_OUT_OF_STOCK_PRODUCTS } from '../config/stores.js';
+import { HIDE_OUT_OF_STOCK_PRODUCTS, HIDDEN_BRAND_PATTERN } from '../config/stores.js';
 
 /**
  * productIds: масив BigInt/рядків або null (усі товари з прив'язкою до 1С).
@@ -36,9 +36,10 @@ export async function recomputeAggregates(prisma, productIds = null) {
   await prisma.$executeRaw`
     UPDATE products p
     SET stock_quantity = COALESCE((SELECT SUM(si.stock_quantity) FROM store_inventories si WHERE si.product_id = p.id), 0)::int,
-        -- у каталозі лише товари з наявністю та ціною (без ціни на сайті було б «0 грн»)
+        -- у каталозі лише товари з наявністю та ціною (без ціни на сайті було б «0 грн»), без прихованих груп (уживані)
         is_active = CASE WHEN ${HIDE_OUT_OF_STOCK_PRODUCTS}
           THEN p.price > 0 AND COALESCE((SELECT SUM(si.stock_quantity) FROM store_inventories si WHERE si.product_id = p.id), 0) > 0
+            AND (p.brand IS NULL OR p.brand NOT ILIKE ${HIDDEN_BRAND_PATTERN})
           ELSE p.is_active END,
         updated_at = now()
     WHERE p.bas_ref_key IS NOT NULL ${productFilter}`;

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Smartphone, ShieldCheck, Truck, CreditCard, MapPin, CheckCircle2, Lock, Store } from 'lucide-react';
+import { ShieldCheck, Truck, CreditCard, MapPin, CheckCircle2, Lock, Store } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -115,6 +115,7 @@ export default function Checkout() {
 
   // Самовивіз: реальні магазини та наявність усього кошика в кожному (ready = забрати сьогодні)
   const [pickup, setPickup] = useState({ stores: [], canFulfill: false, loaded: false });
+  const storeTouched = useRef(false);
   useEffect(() => {
     let ignore = false;
     fetchPickupAvailability(cartItems)
@@ -122,9 +123,12 @@ export default function Checkout() {
         if (ignore) return;
         setPickup({ ...result, loaded: true });
         setFormData((prev) => {
-          if (result.stores.some((store) => store.id === prev.pickupStore)) return prev;
-          const preferred = result.stores.find((store) => store.id === getPreferredPickupStore());
-          const fallback = preferred || result.stores.find((store) => store.ready) || result.stores[0];
+          // клієнт сам обрав магазин — не чіпаємо
+          if (storeTouched.current && result.stores.some((store) => store.id === prev.pickupStore)) return prev;
+          // інакше: улюблений магазин, якщо в ньому є ВСЕ; потім будь-який магазин, де є все; потім де є найбільше позицій
+          const preferred = result.stores.find((store) => store.id === getPreferredPickupStore() && store.ready);
+          const best = [...result.stores].sort((a, b) => (b.availableItems ?? 0) - (a.availableItems ?? 0))[0];
+          const fallback = preferred || result.stores.find((store) => store.ready) || best;
           return { ...prev, pickupStore: fallback?.id || '' };
         });
       })
@@ -563,9 +567,7 @@ export default function Checkout() {
       <header className="bg-white border-b border-zinc-200 sticky top-0 z-50">
         <div className="container mx-auto px-4 h-16 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
-            <div className="bg-orange-500 text-white p-1.5 rounded-lg">
-              <Smartphone className="w-5 h-5" />
-            </div>
+            <img src="/images/logo.svg" alt="" className="h-8 w-auto" />
           <span className="text-xl font-bold tracking-tight hidden sm:block">Мобі-Люкс</span>
           </Link>
           <div className="flex items-center gap-2 text-sm font-medium text-zinc-600">
@@ -616,9 +618,8 @@ export default function Checkout() {
                 Доставка
               </h2>
 
-              <RadioGroup value={deliveryMethod} onValueChange={setDeliveryMethod} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <RadioGroup value={deliveryMethod} onValueChange={setDeliveryMethod} className="grid grid-cols-2 gap-3">
                 <Label htmlFor="novaposhta" className={`flex flex-col items-center p-4 rounded-xl border-2 cursor-pointer ${deliveryMethod === 'novaposhta' ? 'border-orange-500 bg-orange-50' : 'border-zinc-200'}`}><RadioGroupItem value="novaposhta" id="novaposhta" className="sr-only" /><Truck className="w-5 h-5 mb-2 text-orange-500" /><span>Нова Пошта</span><span className="text-xs text-zinc-500">{novaPoshtaPriceLabel}</span></Label>
-                <Label htmlFor="courier" className={`flex flex-col items-center p-4 rounded-xl border-2 cursor-pointer ${deliveryMethod === 'courier' ? 'border-orange-500 bg-orange-50' : 'border-zinc-200'}`}><RadioGroupItem value="courier" id="courier" className="sr-only" /><MapPin className="w-5 h-5 mb-2 text-orange-500" /><span>Кур'єр</span><span className="text-xs text-zinc-500">Сьогодні • {formatUAH(getDeliveryCost('courier', subtotal))}</span></Label>
                 <Label htmlFor="pickup" className={`flex flex-col items-center p-4 rounded-xl border-2 cursor-pointer ${deliveryMethod === 'pickup' ? 'border-orange-500 bg-orange-50' : 'border-zinc-200'}`}><RadioGroupItem value="pickup" id="pickup" className="sr-only" /><Store className="w-5 h-5 mb-2 text-orange-500" /><span>Самовивіз</span><span className="text-xs text-zinc-500">Безкоштовно</span></Label>
               </RadioGroup>
 
@@ -700,96 +701,49 @@ export default function Checkout() {
                 </div>
               ) : null}
 
-              {deliveryMethod === 'courier' ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-2 sm:col-span-2">
-                    <Label htmlFor="courier-city">Місто *</Label>
-                    <Input
-                      id="courier-city"
-                      className="h-12"
-                      value={courierCityQuery}
-                      onChange={handleCourierCityInputChange}
-                      onFocus={() => setShowCourierCitySuggestions(true)}
-                      onBlur={() => {
-                        window.setTimeout(() => setShowCourierCitySuggestions(false), 150);
-                      }}
-                      placeholder="Оберіть місто для курʼєрської доставки"
-                    />
-                    {showCourierCitySuggestions && filteredCourierCities.length > 0 ? (
-                      <div className="border border-zinc-200 rounded-md overflow-hidden bg-white">
-                        <div className="max-h-56 overflow-auto">
-                          {filteredCourierCities.map((city) => (
-                            <button
-                              key={city}
-                              type="button"
-                              onMouseDown={(event) => event.preventDefault()}
-                              onClick={() => handleSelectCourierCity(city)}
-                              className="w-full text-left px-3 py-2 text-sm hover:bg-zinc-50 border-b border-zinc-100 last:border-b-0"
-                            >
-                              {city}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                  <div className="space-y-2 sm:col-span-2">
-                    <Label htmlFor="courier-street">Вулиця *</Label>
-                    <Input
-                      id="courier-street"
-                      className="h-12"
-                      value={courierStreetQuery}
-                      onChange={handleCourierStreetInputChange}
-                      onFocus={() => {
-                        if (courierStreetOptions.length > 0) setShowCourierStreetSuggestions(true);
-                      }}
-                      onBlur={() => {
-                        window.setTimeout(() => setShowCourierStreetSuggestions(false), 150);
-                      }}
-                      placeholder={selectedCourierCity ? 'Оберіть або введіть вулицю' : 'Спочатку оберіть місто'}
-                    />
-                    {showCourierStreetSuggestions && filteredCourierStreets.length > 0 ? (
-                      <div className="border border-zinc-200 rounded-md overflow-hidden bg-white">
-                        <div className="max-h-56 overflow-auto">
-                          {filteredCourierStreets.map((street) => (
-                            <button
-                              key={street}
-                              type="button"
-                              onMouseDown={(event) => event.preventDefault()}
-                              onClick={() => handleSelectCourierStreet(street)}
-                              className="w-full text-left px-3 py-2 text-sm hover:bg-zinc-50 border-b border-zinc-100 last:border-b-0"
-                            >
-                              {street}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                  <div className="space-y-2"><Label htmlFor="house">Будинок *</Label><Input id="house" className="h-12" value={formData.house} onChange={handleInputChange} /></div>
-                  <div className="space-y-2"><Label htmlFor="apt">Квартира</Label><Input id="apt" className="h-12" value={formData.apt} onChange={handleInputChange} /></div>
-                </div>
-              ) : null}
-
               {deliveryMethod === 'pickup' ? (
                 <div className="p-4 bg-zinc-50 rounded-xl border border-zinc-200">
                   <div className="flex gap-3 items-start">
                     <CheckCircle2 className="w-5 h-5 text-orange-500 mt-0.5" />
                     <div className="w-full">
-                      <Label htmlFor="pickupStore">Магазин для самовивозу *</Label>
-                      <select id="pickupStore" className="w-full h-12 rounded-md border border-zinc-200 px-3 mt-2" value={formData.pickupStore} onChange={handleInputChange} disabled={!pickup.stores.length}>
-                        {pickup.stores.map((store) => (
-                          <option key={store.id} value={store.id}>
-                            {store.name}, {store.address} — {store.ready ? 'забрати сьогодні' : pickup.canFulfill ? 'привеземо за 1–3 дні' : 'немає всіх товарів'}
-                          </option>
-                        ))}
-                      </select>
+                      <Label>Магазин для самовивозу *</Label>
+                      <div className="mt-2 space-y-2" role="radiogroup" aria-label="Магазин для самовивозу">
+                        {[...pickup.stores].sort((x, y) => Number(y.ready) - Number(x.ready) || (y.availableItems ?? 0) - (x.availableItems ?? 0)).map((store) => {
+                          const selected = store.id === formData.pickupStore;
+                          const partial = !store.ready && (store.availableItems ?? 0) > 0;
+                          return (
+                            <button
+                              key={store.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              onClick={() => {
+                                storeTouched.current = true;
+                                setFormData((prev) => ({ ...prev, pickupStore: store.id }));
+                              }}
+                              className={`flex w-full min-h-[56px] flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-3 rounded-xl border-2 bg-white p-3 text-left transition-colors ${selected ? 'border-orange-500 bg-orange-50' : 'border-zinc-200 hover:border-zinc-300'}`}
+                            >
+                              <span className="min-w-0">
+                                <span className="block font-medium text-zinc-900">{store.name}</span>
+                                <span className="block text-sm capitalize text-zinc-500">{store.address}</span>
+                              </span>
+                              <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${store.ready ? 'bg-green-100 text-green-700' : partial ? 'bg-amber-100 text-amber-700' : 'bg-zinc-100 text-zinc-500'}`}>
+                                {store.ready
+                                  ? 'Забрати зараз'
+                                  : partial
+                                    ? `Є ${store.availableItems} з ${store.totalItems}`
+                                    : pickup.canFulfill ? 'Привеземо за 1–3 дні' : 'Немає в наявності'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                       {selectedPickupStore ? (
                         <p className={`mt-3 text-sm ${selectedPickupStore.ready ? 'text-green-700' : pickup.canFulfill ? 'text-amber-700' : 'text-red-600'}`}>
                           {selectedPickupStore.ready
-                            ? 'Усі товари є в цьому магазині: можна забрати сьогодні.'
+                            ? 'Усі товари є в цьому магазині: можна забрати зараз.'
                             : pickup.canFulfill
-                              ? 'У цьому магазині є не все: товари привеземо з іншого магазину, це займе 1–3 дні.'
+                              ? 'У цьому магазині є не все: решту привеземо з іншого магазину, це займе 1–3 дні.'
                               : 'Не всі товари з кошика зараз є в наявності в магазинах.'}
                         </p>
                       ) : pickup.loaded ? (

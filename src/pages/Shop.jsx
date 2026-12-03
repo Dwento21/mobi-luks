@@ -1023,7 +1023,7 @@ export default function Shop({ isHomeCatalog = false }) {
           </div>
 
           <h1 className="text-3xl md:text-4xl font-bold text-zinc-900">{formatCategoryLabel(activeCategory)}</h1>
-          <p className="text-zinc-500 mt-2">{categoryDescription}</p>
+          <p className="mt-2 hidden text-zinc-500 sm:block">{categoryDescription}</p>
 
           {isHomeCatalog ? (
             <div className="mt-6 grid gap-3 md:grid-cols-3">
@@ -1188,11 +1188,15 @@ export default function Shop({ isHomeCatalog = false }) {
 
                       <div className="p-3">
                         <div className="flex items-center justify-between mb-1">
-                          <div className="flex items-center gap-1 text-xs text-zinc-500">
-                            <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
-                            <span>{product.rating.toFixed(1)}</span>
-                            <span>({product.reviews})</span>
-                          </div>
+                          {product.reviews > 0 ? (
+                            <div className="flex items-center gap-1 text-xs text-zinc-500">
+                              <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
+                              <span>{product.rating.toFixed(1)}</span>
+                              <span>({product.reviews})</span>
+                            </div>
+                          ) : (
+                            <span className="whitespace-nowrap text-xs text-zinc-400">{product.inStock ? 'В наявності' : 'Немає в наявності'}</span>
+                          )}
 
                           <div className="flex items-center gap-2">
                             <button
@@ -1203,7 +1207,7 @@ export default function Shop({ isHomeCatalog = false }) {
                                 else if (result.reason === 'removed') toast.success('Товар прибрано з порівняння');
                                 else if (result.reason === 'limit') toast.error('У порівнянні може бути до 4 товарів');
                               }}
-                              className={`w-8 h-8 rounded-full border flex items-center justify-center ${
+                              className={`hidden sm:flex w-8 h-8 rounded-full border items-center justify-center ${
                                 isInCompare(product.id)
                                   ? 'text-blue-600 border-blue-200 bg-blue-50'
                                   : 'text-zinc-500 border-zinc-200 hover:text-blue-600'
@@ -1223,7 +1227,7 @@ export default function Shop({ isHomeCatalog = false }) {
                                   toast.error(favError?.message || 'Не вдалося оновити обране');
                                 }
                               }}
-                              className={`w-8 h-8 rounded-full border flex items-center justify-center ${
+                              className={`w-10 h-10 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center ${
                                 isFavorite(product.id)
                                   ? 'text-red-500 border-red-200 bg-red-50'
                                   : 'text-zinc-500 border-zinc-200 hover:text-red-500'
@@ -1234,16 +1238,26 @@ export default function Shop({ isHomeCatalog = false }) {
                           </div>
                         </div>
 
-                        <Link to={`/product/${product.slug || product.id}`} className="font-medium text-zinc-900 line-clamp-2 hover:text-blue-600">
-                          {product.name}
+                        <Link
+                          to={`/product/${product.slug || product.id}`}
+                          title={product.name}
+                          className="block min-h-[2.75rem] font-medium leading-snug text-zinc-900 line-clamp-2 hover:text-blue-600"
+                        >
+                          {product.modelName || product.name}
                         </Link>
+                        {product.colorCount > 1 ? (
+                          <p className="mt-1 text-xs text-zinc-500">{product.colorCount} {product.colorCount < 5 ? 'кольори' : 'кольорів'}</p>
+                        ) : null}
 
                         <div className="mt-4 flex items-end justify-between gap-2">
                           <div>
                             {product.oldPrice ? (
                               <p className="text-xs line-through text-zinc-400">{formatUAH(product.oldPrice)}</p>
                             ) : null}
-                            <p className="text-base font-bold text-zinc-900">{formatUAH(product.price)}</p>
+                            <p className="text-base font-bold text-zinc-900">
+                              {product.priceFrom != null && (product.priceFrom < product.price || product.memoryCount > 1) ? <span className="mr-1 text-xs font-medium text-zinc-500">від</span> : null}
+                              {formatUAH(product.priceFrom != null ? Math.min(product.priceFrom, product.price) : product.price)}
+                            </p>
                           </div>
 
                           <Button

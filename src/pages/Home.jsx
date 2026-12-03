@@ -28,10 +28,13 @@ function ProductCard({ product }) {
         {product.badge ? <span className="absolute left-2 top-2 rounded-full bg-zinc-900 px-2 py-0.5 text-xs text-white">{product.badge}</span> : null}
       </div>
       <div className="mb-1 text-xs text-zinc-500">{product.brand !== 'Unknown' ? product.brand : ''}</div>
-      <h3 className="mb-3 line-clamp-2 min-h-[2.5rem] text-sm font-medium leading-5 text-zinc-900 group-hover:text-orange-600">{product.name}</h3>
+      <h3 className="mb-3 line-clamp-2 min-h-[2.5rem] text-sm font-medium leading-5 text-zinc-900 group-hover:text-orange-600">{product.modelName || product.name}</h3>
       <div className="mt-auto">
         <div className="mb-1 flex items-baseline gap-2">
-          <span className="text-lg font-bold text-zinc-900">{formatUAH(product.price)}</span>
+          <span className="text-lg font-bold text-zinc-900">
+            {product.priceFrom != null && (product.priceFrom < product.price || product.memoryCount > 1) ? <span className="mr-1 text-xs font-medium text-zinc-500">від</span> : null}
+            {formatUAH(product.priceFrom != null ? Math.min(product.priceFrom, product.price) : product.price)}
+          </span>
           {product.oldPrice ? <span className="text-xs text-zinc-400 line-through">{formatUAH(product.oldPrice)}</span> : null}
         </div>
         <div className="mb-3 flex items-center gap-1 text-xs text-green-600">
@@ -133,6 +136,8 @@ export default function Home() {
     };
   }, []);
 
+  const cheapestPhoto = shelves.cheapest.find(hasRealImage);
+  const newestPhoto = shelves.latest.find(hasRealImage);
   const brands = summary?.brands || [];
   const stores = summary?.stores || [];
 
@@ -154,33 +159,50 @@ export default function Home() {
             </Link>
           </nav>
 
-          <Link to="/stores-products" className="relative flex min-h-[260px] flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br from-orange-500 to-orange-600 p-7 text-white">
+          <Link to="/stores-products" className="relative flex min-h-0 flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br sm:min-h-[300px] from-orange-500 to-orange-600 p-5 text-white sm:p-7">
             <div className="absolute -right-10 -top-10 h-56 w-56 rounded-full bg-white/10" />
             <div className="absolute -bottom-16 right-16 h-48 w-48 rounded-full bg-white/10" />
+            <img
+              src="/images/hero-phones.webp"
+              alt=""
+              aria-hidden="true"
+              width="1220"
+              height="1045"
+              className="pointer-events-none absolute -bottom-6 -right-6 hidden w-[52%] max-w-[420px] select-none drop-shadow-2xl sm:block"
+            />
             <div className="relative">
               <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-white/20 px-3 py-1 text-sm">
                 <Store className="h-4 w-4" /> Самовивіз з {stores.length || 4} магазинів
               </div>
-              <h1 className="max-w-md text-3xl font-extrabold leading-tight md:text-4xl">Телефони в наявності: забирайте сьогодні</h1>
-              <p className="mt-3 max-w-md text-white/90">Подивіться, що є саме у вашому магазині, і заберіть без очікування.</p>
+              <h1 className="max-w-[17rem] text-2xl font-extrabold leading-tight sm:max-w-[55%] sm:text-3xl md:text-4xl">Телефони в наявності: забирайте сьогодні</h1>
+              <p className="mt-3 max-w-xs text-white/90 sm:max-w-[48%]">Подивіться, що є саме у вашому магазині, і заберіть без очікування.</p>
             </div>
-            <span className="relative mt-6 inline-flex w-fit items-center gap-2 rounded-xl bg-white px-5 py-3 font-semibold text-orange-600">
+            <img src="/images/hero-phones.webp" alt="" aria-hidden="true" className="relative mx-auto mt-4 h-36 w-auto select-none sm:hidden" />
+            <span className="relative mt-4 inline-flex w-fit items-center gap-2 rounded-xl bg-white px-5 py-3 font-semibold text-orange-600">
               Перевірити наявність <ArrowRight className="h-4 w-4" />
             </span>
           </Link>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
-            <Link to="/shop?sort=price-asc" className="flex flex-col justify-between rounded-2xl bg-zinc-900 p-5 text-white">
-              <div className="text-xs uppercase tracking-wide text-zinc-400">Доступні ціни</div>
-              <div>
-                <div className="mt-2 text-xl font-bold">Телефони {summary?.minPrice ? `від ${formatUAH(summary.minPrice)}` : ''}</div>
+            <Link to="/shop?sort=price-asc" className="relative flex min-h-[140px] flex-col justify-between overflow-hidden rounded-2xl bg-zinc-900 p-5 text-white">
+              {cheapestPhoto ? (
+                <div className="pointer-events-none absolute bottom-3 right-3 h-24 w-24 overflow-hidden rounded-xl bg-white p-1.5">
+                  <img src={cheapestPhoto.image} alt="" aria-hidden="true" loading="lazy" className="h-full w-full object-contain mix-blend-multiply" />
+                </div>
+              ) : null}
+              <div className="relative text-xs uppercase tracking-wide text-zinc-400">Доступні ціни</div>
+              <div className="relative">
+                <div className="mt-2 max-w-[9rem] text-xl font-bold">Телефони {summary?.minPrice ? `від ${formatUAH(summary.minPrice)}` : ''}</div>
                 <span className="mt-2 inline-flex items-center gap-1 text-sm text-orange-400">Дивитись <ArrowRight className="h-4 w-4" /></span>
               </div>
             </Link>
-            <Link to="/shop?sort=new" className="flex flex-col justify-between rounded-2xl border border-zinc-200 bg-white p-5">
-              <div className="text-xs uppercase tracking-wide text-zinc-400">Новинки</div>
-              <div>
-                <div className="mt-2 text-xl font-bold text-zinc-900">Нові надходження</div>
+            <Link to="/shop?sort=new" className="relative flex min-h-[140px] flex-col justify-between overflow-hidden rounded-2xl border border-zinc-200 bg-white p-5">
+              {newestPhoto ? (
+                <img src={newestPhoto.image} alt="" aria-hidden="true" loading="lazy" className="pointer-events-none absolute bottom-2 right-2 h-28 w-28 object-contain mix-blend-multiply" />
+              ) : null}
+              <div className="relative text-xs uppercase tracking-wide text-zinc-400">Новинки</div>
+              <div className="relative">
+                <div className="mt-2 max-w-[9rem] text-xl font-bold text-zinc-900">Нові надходження</div>
                 <span className="mt-2 inline-flex items-center gap-1 text-sm text-orange-600">Дивитись <ArrowRight className="h-4 w-4" /></span>
               </div>
             </Link>

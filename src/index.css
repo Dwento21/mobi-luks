@@ -254,3 +254,23 @@
     color: #dbeafe !important;
   }
 }
+
+/* Зручність на телефоні: мінімальна зона дотику ~40–44px для дрібних елементів */
+@media (max-width: 767px) {
+  footer a {
+    display: inline-block;
+    padding-block: 0.4rem;
+  }
+  header button:not([type='submit']) {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+  button[aria-label='В кошик'] {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+  /* поле вводу ≥16px, щоб iOS не наближав сторінку при фокусі */
+  input, select, textarea {
+    font-size: max(16px, 1em);
+  }
+}

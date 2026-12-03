@@ -35,3 +35,6 @@ export const ONEC_SYNC_ROOT_GROUPS = Object.freeze(['телефони']);
 
 /** Ховати з каталогу імпортовані товари без залишку в магазинах. */
 export const HIDE_OUT_OF_STOCK_PRODUCTS = true;
+
+// Групи 1С, які не показуємо на сайті (LIKE-шаблон по бренду): уживаних телефонів магазин не продає
+export const HIDDEN_BRAND_PATTERN = '%ужив%';

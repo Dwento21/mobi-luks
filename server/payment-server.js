@@ -29,8 +29,9 @@ import { ensureOrderArchiveUpToDate } from './order-archive.js';
 import { ensureProductUploadsDir, migrateEmbeddedProductImagesToFiles, persistProductImages } from './product-image-storage.js';
 import { createBasODataSyncService } from './bas-odata-sync.js';
 import { PHYSICAL_STORES } from './config/stores.js';
-import { loadVariantGroups, productVariants } from './variant-groups.js';
+import { annotateProducts, loadVariantGroups, productVariants } from './variant-groups.js';
 import { createCommerceMlRouter } from './commerceml/exchange-router.js';
+import { securityHeaders } from './security-headers.js';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
@@ -43,6 +44,8 @@ const pool = new Pool({
 const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
 const app = express();
+app.disable('x-powered-by');
+app.use(securityHeaders());
 
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ extended: false }));
@@ -3050,7 +3053,7 @@ app.get('/api/products', async (req, res) => {
       ]);
 
       return res.json(jsonSafe({
-        products,
+        products: await annotateProducts(prisma, products),
         pagination: {
           total,
           page,
@@ -3139,7 +3142,7 @@ app.get('/api/products', async (req, res) => {
     }
 
     return res.json(jsonSafe({
-      products: paginated,
+      products: await annotateProducts(prisma, paginated),
       pagination: {
         total,
         page,
@@ -3333,12 +3336,18 @@ app.get('/api/pickup-availability', async (req, res) => {
     const canFulfill = [...wanted].every(([productId, quantity]) => (total.get(productId) || 0) >= quantity);
     return res.json({
       canFulfill,
-      stores: stores.map((store) => ({
-        id: store.id,
-        name: store.name,
-        address: store.address,
-        ready: [...wanted].every(([productId, quantity]) => (stock.get(`${store.id}|${productId}`) || 0) >= quantity),
-      })),
+      stores: stores.map((store) => {
+        // скільки позицій кошика є в цьому магазині в потрібній кількості
+        const availableItems = [...wanted].filter(([productId, quantity]) => (stock.get(`${store.id}|${productId}`) || 0) >= quantity).length;
+        return {
+          id: store.id,
+          name: store.name,
+          address: store.address,
+          ready: availableItems === wanted.size,
+          availableItems,
+          totalItems: wanted.size,
+        };
+      }),
     });
   } catch (error) {
     console.error('[server] pickup availability error:', error);
@@ -3351,6 +3360,7 @@ app.get('/api/home-summary', async (_req, res) => {
   try {
     await ensurePhysicalStoresSeeded();
 
+    const { modelCountByBrand } = await loadVariantGroups(prisma);
     const [brandRows, inventoryCounts, stores, priceStats] = await Promise.all([
       prisma.product.groupBy({
         by: ['brand'],
@@ -3369,7 +3379,7 @@ app.get('/api/home-summary', async (_req, res) => {
     const countByStore = new Map(inventoryCounts.map((row) => [row.store_id, row._count._all]));
     return res.json(jsonSafe({
       brands: brandRows
-        .map((row) => ({ name: row.brand, count: row._count._all }))
+        .map((row) => ({ name: row.brand, count: modelCountByBrand.get(row.brand) ?? row._count._all }))
         .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'uk')),
       stores: stores.map((store) => ({
         id: store.id,

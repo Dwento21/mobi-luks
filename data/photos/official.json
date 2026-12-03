@@ -1,101 +1,6 @@
 {
   "sets": [
     {
-      "id": "samsung-a07",
-      "brand": "samsung",
-      "match": "^samsung\\s+a07\\s",
-      "colors": {
-        "green": [
-          "samsung-a07-green-1.webp"
-        ]
-      }
-    },
-    {
-      "id": "samsung-a07s",
-      "brand": "samsung",
-      "match": "^samsung\\s+a07s\\s",
-      "colors": {
-        "violet": [
-          "samsung-a07s-violet-1.webp"
-        ]
-      }
-    },
-    {
-      "id": "samsung-a08",
-      "brand": "samsung",
-      "match": "^samsung\\s+a08\\s",
-      "colors": {
-        "blue": [
-          "samsung-a08-blue-1.webp"
-        ],
-        "green": [
-          "samsung-a08-green-1.webp"
-        ]
-      }
-    },
-    {
-      "id": "samsung-a17",
-      "brand": "samsung",
-      "match": "^samsung\\s+a17\\s",
-      "exclude": "5g",
-      "colors": {
-        "blue": [
-          "samsung-a17-blue-1.webp"
-        ],
-        "gray": [
-          "samsung-a17-gray-1.webp"
-        ],
-        "black": [
-          "samsung-a17-black-1.webp"
-        ]
-      }
-    },
-    {
-      "id": "samsung-a27",
-      "brand": "samsung",
-      "match": "^samsung\\s+a27\\s",
-      "colors": {
-        "black": [
-          "samsung-a27-black-1.webp"
-        ]
-      }
-    },
-    {
-      "id": "samsung-a37",
-      "brand": "samsung",
-      "match": "^samsung\\s+a37\\s",
-      "colors": {
-        "lavender": [
-          "samsung-a37-lavender-1.webp"
-        ],
-        "green": [
-          "samsung-a37-green-1.webp"
-        ],
-        "charcoal": [
-          "samsung-a37-charcoal-1.webp"
-        ]
-      }
-    },
-    {
-      "id": "samsung-a57",
-      "brand": "samsung",
-      "match": "^samsung\\s+a57\\s",
-      "colors": {
-        "navy": [
-          "samsung-a57-navy-1.webp"
-        ],
-        "gray": [
-          "samsung-a57-gray-1.webp"
-        ],
-        "iceblue": [
-          "samsung-a57-iceblue-1.webp"
-        ],
-        "lilac": [
-          "samsung-a57-lilac-1.webp"
-        ]
-      }
-    },
-    {
       "id": "sigma-x-style-171-mini",
       "brand": "sigma",
       "match": "^sigma\\s+x-style\\s+171\\s+mini",
@@ -412,6 +317,101 @@
         "sigma-x-treme-pq58-any-3.webp",
         "sigma-x-treme-pq58-any-4.webp"
       ]
+    },
+    {
+      "id": "samsung-a07",
+      "brand": "samsung",
+      "match": "^samsung\\s+a07\\s",
+      "colors": {
+        "green": [
+          "samsung-a07-green-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "samsung-a07s",
+      "brand": "samsung",
+      "match": "^samsung\\s+a07s\\s",
+      "colors": {
+        "violet": [
+          "samsung-a07s-violet-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "samsung-a08",
+      "brand": "samsung",
+      "match": "^samsung\\s+a08\\s",
+      "colors": {
+        "blue": [
+          "samsung-a08-blue-1.webp"
+        ],
+        "green": [
+          "samsung-a08-green-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "samsung-a17",
+      "brand": "samsung",
+      "match": "^samsung\\s+a17\\s",
+      "exclude": "5g",
+      "colors": {
+        "blue": [
+          "samsung-a17-blue-1.webp"
+        ],
+        "gray": [
+          "samsung-a17-gray-1.webp"
+        ],
+        "black": [
+          "samsung-a17-black-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "samsung-a27",
+      "brand": "samsung",
+      "match": "^samsung\\s+a27\\s",
+      "colors": {
+        "black": [
+          "samsung-a27-black-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "samsung-a37",
+      "brand": "samsung",
+      "match": "^samsung\\s+a37\\s",
+      "colors": {
+        "lavender": [
+          "samsung-a37-lavender-1.webp"
+        ],
+        "green": [
+          "samsung-a37-green-1.webp"
+        ],
+        "charcoal": [
+          "samsung-a37-charcoal-1.webp"
+        ]
+      }
+    },
+    {
+      "id": "samsung-a57",
+      "brand": "samsung",
+      "match": "^samsung\\s+a57\\s",
+      "colors": {
+        "navy": [
+          "samsung-a57-navy-1.webp"
+        ],
+        "gray": [
+          "samsung-a57-gray-1.webp"
+        ],
+        "iceblue": [
+          "samsung-a57-iceblue-1.webp"
+        ],
+        "lilac": [
+          "samsung-a57-lilac-1.webp"
+        ]
+      }
     }
   ]
 }
