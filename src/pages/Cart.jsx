@@ -195,7 +195,7 @@ export default function Cart() {
               Додайте товари з каталогу, а ми підкажемо ще кілька популярних позицій з реальної бази магазину.
             </p>
             <Link to="/shop">
-              <Button size="lg" className="bg-blue-600 hover:bg-blue-700 text-white h-14 px-8 text-lg rounded-full">
+              <Button size="lg" className="bg-orange-500 hover:bg-orange-600 text-white h-14 px-8 text-lg rounded-full">
                 Перейти до покупок
               </Button>
             </Link>
@@ -215,7 +215,7 @@ export default function Cart() {
                       <img src={product.image} alt={product.name} className="product-image-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500" />
                     </div>
                     <div className="p-5">
-                      <h3 className="font-semibold text-zinc-900 mb-2 line-clamp-1 group-hover:text-blue-600">{product.name}</h3>
+                      <h3 className="font-semibold text-zinc-900 mb-2 line-clamp-1 group-hover:text-orange-600">{product.name}</h3>
                       <div className="font-bold text-lg">{formatUAH(product.price)}</div>
                     </div>
                   </Link>
@@ -266,7 +266,7 @@ export default function Cart() {
                               <img src={item.image} alt={item.name} className="product-image-contain-sm mix-blend-multiply" />
                             </Link>
                             <div className="flex flex-col justify-center">
-                              <Link to={getProductPath(item)} className="font-semibold text-zinc-900 hover:text-blue-600 transition-colors line-clamp-2 mb-1">
+                              <Link to={getProductPath(item)} className="font-semibold text-zinc-900 hover:text-orange-600 transition-colors line-clamp-2 mb-1">
                                 {item.name}
                               </Link>
                               <div className="text-sm text-zinc-500 flex flex-wrap gap-x-3 gap-y-1">
@@ -291,7 +291,7 @@ export default function Cart() {
                                 type="number"
                                 value={item.quantity}
                                 onChange={(e) => updateQuantity(item, parseInt(e.target.value, 10) || 1)}
-                                className="w-12 h-10 sm:w-10 sm:h-8 text-center text-sm font-medium text-zinc-900 border-x border-zinc-200 focus:outline-none focus:ring-1 focus:ring-blue-600 appearance-none m-0 p-0"
+                                className="w-12 h-10 sm:w-10 sm:h-8 text-center text-sm font-medium text-zinc-900 border-x border-zinc-200 focus:outline-none focus:ring-1 focus:ring-orange-500 appearance-none m-0 p-0"
                                 min="1"
                                 max={maxQuantity}
                               />
@@ -336,10 +336,10 @@ export default function Cart() {
                         <img src={product.image} alt={product.name} className="product-image-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500" />
                       </div>
                       <div className="p-4 flex flex-col flex-1">
-                        <h3 className="font-medium text-sm text-zinc-900 mb-2 line-clamp-2 group-hover:text-blue-600">{product.name}</h3>
+                        <h3 className="font-medium text-sm text-zinc-900 mb-2 line-clamp-2 group-hover:text-orange-600">{product.name}</h3>
                         <div className="mt-auto flex items-center justify-between">
                           <span className="font-bold text-zinc-900">{formatUAH(product.price)}</span>
-                          <div className="w-8 h-8 rounded-full bg-zinc-100 flex items-center justify-center group-hover:bg-blue-600 group-hover:text-white transition-colors">
+                          <div className="w-8 h-8 rounded-full bg-zinc-100 flex items-center justify-center group-hover:bg-orange-500 group-hover:text-white transition-colors">
                             <Plus className="w-4 h-4" />
                           </div>
                         </div>
@@ -396,7 +396,7 @@ export default function Cart() {
                       setPromoCode(e.target.value);
                       setPromoStatus('idle');
                     }}
-                    className="h-12 bg-zinc-50 border-zinc-200 focus-visible:ring-blue-600"
+                    className="h-12 bg-zinc-50 border-zinc-200 focus-visible:ring-orange-500"
                   />
                   <Button
                     onClick={handleApplyPromo}
@@ -423,15 +423,15 @@ export default function Cart() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="flex items-center gap-3 p-4 bg-white rounded-xl border border-zinc-200">
-                  <ShieldCheck className="w-6 h-6 text-blue-600 shrink-0" />
+                  <ShieldCheck className="w-6 h-6 text-orange-500 shrink-0" />
                   <span className="text-xs font-medium text-zinc-700 leading-tight">Офіційна гарантія</span>
                 </div>
                 <div className="flex items-center gap-3 p-4 bg-white rounded-xl border border-zinc-200">
-                  <Truck className="w-6 h-6 text-blue-600 shrink-0" />
+                  <Truck className="w-6 h-6 text-orange-500 shrink-0" />
                   <span className="text-xs font-medium text-zinc-700 leading-tight">Швидка доставка</span>
                 </div>
                 <div className="col-span-2 flex items-center gap-3 p-4 bg-white rounded-xl border border-zinc-200">
-                  <CreditCard className="w-6 h-6 text-blue-600 shrink-0" />
+                  <CreditCard className="w-6 h-6 text-orange-500 shrink-0" />
                   <span className="text-xs font-medium text-zinc-700 leading-tight">Безпечна оплата карткою або при отриманні</span>
                 </div>
               </div>
