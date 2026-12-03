@@ -7,7 +7,7 @@ export const PHYSICAL_STORES = [
   { id: 'mobi-luks-1', name: 'Мобі Люкс 1', address: 'вул. мазепи 6' },
   { id: 'mobi-luks-2', name: 'Мобі Люкс 2', address: 'вул. шевченка 41' },
   { id: 'mobi-luks-rynok', name: 'Мобі Люкс', address: 'вул. ринкова 6' },
-  { id: 'oven-technics', name: 'Овен Технікс', address: 'вул. шевченка 81' },
+  { id: 'oven-technics', name: 'Овен-Люкс', address: 'вул. шевченка 81' },
 ];
 
 /**
@@ -18,7 +18,7 @@ export const ONEC_WAREHOUSE_TO_STORE = Object.freeze({
   'dac7da7b-6ecf-11e8-8152-c025e91ea216': 'mobi-luks-rynok', // Городенка Б1 -> Мобі Люкс, вул. Ринкова 6
   '8055e13a-581d-11e8-8122-c025e91ea216': 'mobi-luks-1', // Городенка Мобі-Люкс 1 -> вул. Мазепи 6
   '25214bea-9bba-11e8-81c3-b8975afd7367': 'mobi-luks-2', // Городенка Мобі-Люкс 2 -> вул. Шевченка 41
-  '8685e9c5-30f8-11e8-80d1-e0d55e4092ea': 'oven-technics', // Городенка Технікс 1 -> Овен Технікс
+  '8685e9c5-30f8-11e8-80d1-e0d55e4092ea': 'oven-technics', // Городенка Технікс 1 -> Овен-Люкс (вивіска «Технікс»)
 });
 
 /** Назва кореневої групи номенклатури в 1С -> категорія на сайті. */
