@@ -3,13 +3,12 @@
  */
 import express from 'express';
 import crypto from 'node:crypto';
-import { frontendUrl, jwtSecret, resetTokenTtlMinutes, emailRegex, isProduction } from '../lib/config.js';
+import { frontendUrl, jwtSecret, resetTokenTtlMinutes, emailRegex, debugPasswordResetEnabled } from '../lib/config.js';
 import {
   normalizeEmail,
   normalizePhone,
   isLikelyEmail,
   isLikelyPhone,
-  createNumericCode,
   hashResetToken,
   jsonSafe,
 } from '../lib/common.js';
@@ -23,39 +22,51 @@ import {
   requireCsrf,
   toAuthPayload,
 } from '../lib/security.js';
-import { loginRateLimiter, registerRateLimiter } from '../lib/rate-limit.js';
+import {
+  loginRateLimiter,
+  registerRateLimiter,
+  forgotPasswordRateLimiter,
+  forgotPasswordTargetRateLimiter,
+  resetPasswordRateLimiter,
+} from '../lib/rate-limit.js';
+import { isMailConfigured, sendPasswordResetEmail } from '../lib/mailer.js';
 
-async function deliverPasswordResetInstructions({ channel, target, resetUrl, oneTimeCode }) {
-  const smtpConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
-  const smsConfigured = Boolean(process.env.SMS_PROVIDER_API_KEY);
+/**
+ * Надсилає посилання для скидання пароля на email акаунта (і для запиту за email, і за телефоном —
+ * SMS-провайдера немає, тому код на телефон не відправляється). Ніколи не логує токен у production.
+ */
+const PASSWORD_MIN_LENGTH = 8;
+const PASSWORD_MAX_LENGTH = 128;
 
-  if (channel === 'email') {
-    if (smtpConfigured) {
-      // Placeholder for SMTP provider integration.
-      console.log(`[auth] SMTP integration placeholder. Send reset URL to ${target}: ${resetUrl}`);
-      return;
-    }
-    console.log(`[auth] Password reset URL for ${target}: ${resetUrl}`);
+function validateNewPassword(password) {
+  if (password.length < PASSWORD_MIN_LENGTH) return `Пароль має містити мінімум ${PASSWORD_MIN_LENGTH} символів`;
+  if (password.length > PASSWORD_MAX_LENGTH) return `Пароль не може бути довшим за ${PASSWORD_MAX_LENGTH} символів`;
+  return null;
+}
+
+async function deliverPasswordResetInstructions({ email, resetUrl }) {
+  if (isMailConfigured()) {
+    await sendPasswordResetEmail({ to: email, resetUrl, ttlMinutes: resetTokenTtlMinutes });
     return;
   }
 
-  if (smsConfigured) {
-    // Placeholder for SMS provider integration.
-    console.log(`[auth] SMS integration placeholder. Send code to ${target}: ${oneTimeCode}`);
+  if (debugPasswordResetEnabled) {
+    console.log(`[auth] SMTP не налаштовано (ENABLE_DEBUG_RESET=true). Посилання для ${email}: ${resetUrl}`);
     return;
   }
-  console.log(`[auth] Password reset one-time code for ${target}: ${oneTimeCode}`);
+  console.error('[auth] Лист для скидання пароля НЕ надіслано: не налаштовано SMTP_HOST / SMTP_USER / SMTP_PASS');
 }
 
 export function createAuthRouter({ prisma, requireAuth }) {
   const router = express.Router();
 
-  async function issuePasswordResetToken(userId, { channel }) {
+  async function issuePasswordResetToken(userId) {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + resetTokenTtlMinutes * 60 * 1000);
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const rawToken = channel === 'phone' ? createNumericCode(6) : crypto.randomBytes(32).toString('hex');
+      // 256 біт ентропії: перебір неможливий (короткі цифрові коди тут не використовуються)
+      const rawToken = crypto.randomBytes(32).toString('hex');
       const tokenHash = hashResetToken(rawToken);
 
       try {
@@ -97,9 +108,8 @@ export function createAuthRouter({ prisma, requireAuth }) {
         return res.status(400).json({ error: 'firstName, lastName, email, phone and password are required' });
       }
 
-      if (password.length < 6) {
-        return res.status(400).json({ error: 'Password must contain at least 6 characters' });
-      }
+      const passwordError = validateNewPassword(password);
+      if (passwordError) return res.status(400).json({ error: passwordError });
 
       const existingUser = await prisma.user.findUnique({ where: { email } });
       if (existingUser) {
@@ -118,7 +128,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
         data: {
           id: crypto.randomUUID(),
           email,
-          password_hash: hashPassword(password),
+          password_hash: await hashPassword(password),
           is_admin: false,
           profile: {
             create: {
@@ -135,6 +145,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
         sub: user.id,
         email: user.email,
         isAdmin: false,
+        tokenVersion: user.token_version,
         exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30,
       });
 
@@ -159,7 +170,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
         include: { user: true },
       });
 
-      if (!profile?.user || !verifyPassword(password, profile.user.password_hash)) {
+      if (password.length > PASSWORD_MAX_LENGTH || !profile?.user || !(await verifyPassword(password, profile.user.password_hash))) {
         return res.status(401).json({ error: 'Invalid phone or password' });
       }
 
@@ -167,6 +178,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
         sub: profile.user.id,
         email: profile.user.email,
         isAdmin: profile.user.is_admin === true,
+        tokenVersion: profile.user.token_version,
         exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30,
       });
 
@@ -187,7 +199,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
     }
   });
 
-  router.post('/api/auth/forgot-password', async (req, res) => {
+  router.post('/api/auth/forgot-password', forgotPasswordRateLimiter, forgotPasswordTargetRateLimiter, async (req, res) => {
     try {
       const identifier = String(req.body?.identifier || req.body?.email || req.body?.phone || '').trim();
       if (!identifier) {
@@ -196,12 +208,10 @@ export function createAuthRouter({ prisma, requireAuth }) {
 
       let channel = null;
       let user = null;
-      let target = '';
 
       if (isLikelyEmail(identifier)) {
         const email = normalizeEmail(identifier);
         channel = 'email';
-        target = email;
         user = await prisma.user.findUnique({
           where: { email },
           select: { id: true, email: true },
@@ -209,7 +219,6 @@ export function createAuthRouter({ prisma, requireAuth }) {
       } else if (isLikelyPhone(identifier)) {
         const phone = normalizePhone(identifier);
         channel = 'phone';
-        target = phone;
         const profile = await prisma.profile.findFirst({
           where: { phone },
           include: { user: { select: { id: true, email: true } } },
@@ -221,17 +230,15 @@ export function createAuthRouter({ prisma, requireAuth }) {
 
       let debug = null;
       if (user) {
-        const { rawToken, expiresAt } = await issuePasswordResetToken(user.id, { channel });
+        const { rawToken, expiresAt } = await issuePasswordResetToken(user.id);
         const resetUrl = `${frontendUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
 
-        await deliverPasswordResetInstructions({
-          channel,
-          target,
-          resetUrl,
-          oneTimeCode: channel === 'phone' ? rawToken : null,
+        // Не чекаємо SMTP, щоб час відповіді не видавав, чи існує такий акаунт
+        deliverPasswordResetInstructions({ email: user.email, resetUrl }).catch((error) => {
+          console.error('[auth] Не вдалося надіслати лист для скидання пароля:', error?.message || error);
         });
 
-        if (!isProduction) {
+        if (debugPasswordResetEnabled) {
           debug = {
             token: rawToken,
             resetUrl,
@@ -243,7 +250,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
       return res.json({
         ok: true,
         channel,
-        message: 'If this account exists, password reset instructions were sent.',
+        message: 'Якщо такий акаунт існує, на його email надіслано інструкцію для скидання пароля.',
         debug,
       });
     } catch (error) {
@@ -252,7 +259,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
     }
   });
 
-  router.get('/api/auth/reset-password/validate', async (req, res) => {
+  router.get('/api/auth/reset-password/validate', resetPasswordRateLimiter, async (req, res) => {
     try {
       const token = String(req.query.token || '').trim();
       if (!token) return res.status(400).json({ valid: false, error: 'Token is required' });
@@ -276,14 +283,13 @@ export function createAuthRouter({ prisma, requireAuth }) {
     }
   });
 
-  router.post('/api/auth/reset-password', async (req, res) => {
+  router.post('/api/auth/reset-password', resetPasswordRateLimiter, async (req, res) => {
     try {
       const token = String(req.body?.token || '').trim();
       const password = String(req.body?.password || '');
       if (!token) return res.status(400).json({ error: 'Token is required' });
-      if (!password || password.length < 6) {
-        return res.status(400).json({ error: 'Password must contain at least 6 characters' });
-      }
+      const passwordError = validateNewPassword(password);
+      if (passwordError) return res.status(400).json({ error: passwordError });
 
       const tokenHash = hashResetToken(token);
       const resetToken = await prisma.passwordResetToken.findUnique({
@@ -295,10 +301,12 @@ export function createAuthRouter({ prisma, requireAuth }) {
         return res.status(400).json({ error: 'Reset token is invalid or expired' });
       }
 
+      const newPasswordHash = await hashPassword(password);
       await prisma.$transaction([
         prisma.user.update({
           where: { id: resetToken.user_id },
-          data: { password_hash: hashPassword(password), updated_at: new Date() },
+          // token_version +1 = усі раніше видані сесії (в т.ч. викрадені) стають недійсними
+          data: { password_hash: newPasswordHash, token_version: { increment: 1 }, updated_at: new Date() },
         }),
         prisma.passwordResetToken.update({
           where: { id: resetToken.id },

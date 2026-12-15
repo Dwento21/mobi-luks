@@ -14,11 +14,13 @@ import { paymentSessionRateLimiter } from '../lib/rate-limit.js';
 import { buildLiqPaySignature, resolvePayTypes, buildLiqPayCheckoutResponse } from '../lib/liqpay.js';
 import { buildIdempotentOrderNumber, buildPaymentRequestHash } from '../lib/order-helpers.js';
 
-export function createPaymentsRouter({ buildOrderDraftFromPayload, prisma, recordPaymentLog }) {
+export function createPaymentsRouter({ buildOrderDraftFromPayload, optionalAuth, prisma, recordPaymentLog }) {
   const router = express.Router();
 
-  router.post('/api/payments/liqpay/create-session', paymentSessionRateLimiter, async (req, res) => {
+  router.post('/api/payments/liqpay/create-session', paymentSessionRateLimiter, optionalAuth, async (req, res) => {
     try {
+      // користувач береться із сесії, а не з тіла запиту
+      const draftPayload = { ...(req.body || {}), userId: req.auth?.user?.id || null };
       const publicKey = process.env.LIQPAY_PUBLIC_KEY;
       const privateKey = process.env.LIQPAY_PRIVATE_KEY;
 
@@ -43,7 +45,7 @@ export function createPaymentsRouter({ buildOrderDraftFromPayload, prisma, recor
         }
 
         if (existingPendingPayment && existingPendingPayment.status === PAYMENT_STATE_PENDING) {
-          const retryDraft = await buildOrderDraftFromPayload(req.body || {});
+          const retryDraft = await buildOrderDraftFromPayload(draftPayload);
           const retryRequestHash = buildPaymentRequestHash(retryDraft);
 
           if (existingPendingPayment.request_hash && existingPendingPayment.request_hash !== retryRequestHash) {
@@ -63,7 +65,7 @@ export function createPaymentsRouter({ buildOrderDraftFromPayload, prisma, recor
         }
       }
 
-      const draft = await buildOrderDraftFromPayload(req.body || {});
+      const draft = await buildOrderDraftFromPayload(draftPayload);
       if (!isOnlinePaymentMethod(draft.paymentMethodKey)) {
         return res.status(400).json({ error: 'Only online payment methods can create a payment session' });
       }

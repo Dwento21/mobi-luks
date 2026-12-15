@@ -10,7 +10,7 @@ import {
   normalizePaymentStatus,
   normalizeRefundStatus,
 } from '../lib/order-status.js';
-import { normalizeEmail, normalizePhone, jsonSafe } from '../lib/common.js';
+import { jsonSafe } from '../lib/common.js';
 import { requireCsrf } from '../lib/security.js';
 import { orderRateLimiter } from '../lib/rate-limit.js';
 import {
@@ -19,10 +19,10 @@ import {
   orderPaymentStateSelect,
 } from '../lib/order-helpers.js';
 
-export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraftFromPayload, notifyPickupOrderEvent, persistOrderFromDraft, prisma, recordPaymentLog, requireAuth }) {
+export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraftFromPayload, notifyPickupOrderEvent, optionalAuth, persistOrderFromDraft, prisma, recordPaymentLog, requireAuth }) {
   const router = express.Router();
 
-  router.post('/api/orders/create', orderRateLimiter, async (req, res) => {
+  router.post('/api/orders/create', orderRateLimiter, optionalAuth, async (req, res) => {
     try {
       const idempotentOrderNumber = buildIdempotentOrderNumber(req.body?.idempotencyKey);
       if (idempotentOrderNumber) {
@@ -34,7 +34,8 @@ export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraft
         }
       }
 
-      const draft = await buildOrderDraftFromPayload(req.body || {});
+      // користувач береться із сесії, а не з тіла запиту (інакше замовлення можна підкинути в чужу історію)
+      const draft = await buildOrderDraftFromPayload({ ...(req.body || {}), userId: req.auth?.user?.id || null });
       if (isOnlinePaymentMethod(draft.paymentMethodKey)) {
         return res.status(400).json({ error: 'Online payment orders are created only after successful payment confirmation' });
       }
@@ -79,21 +80,15 @@ export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraft
 
   router.get('/api/orders/my', requireAuth, async (req, res) => {
     try {
+      // Лише замовлення, прив'язані до акаунта. Звіряти за email/телефоном не можна: вони не верифікуються,
+      // тож будь-хто, зареєструвавшись з чужим номером, побачив би чужі замовлення.
       const authUserId = req.auth?.user?.id || null;
-      const authEmail = normalizeEmail(req.auth?.user?.email || '');
-      const authPhone = normalizePhone(req.auth?.profile?.phone || req.auth?.user?.user_metadata?.phone || '');
-
-      const whereOr = [];
-      if (authUserId) whereOr.push({ user_id: authUserId });
-      if (authEmail) whereOr.push({ customer_email: authEmail });
-      if (authPhone) whereOr.push({ customer_phone: authPhone });
-
-      if (!whereOr.length) {
+      if (!authUserId) {
         return res.json({ orders: [] });
       }
 
       const orders = await prisma.order.findMany({
-        where: { OR: whereOr },
+        where: { user_id: authUserId },
         include: {
           items: {
             orderBy: { id: 'asc' },
@@ -193,15 +188,7 @@ export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraft
       }
 
       const authUserId = req.auth?.user?.id || null;
-      const authEmail = normalizeEmail(req.auth?.user?.email || '');
-      const authPhone = normalizePhone(req.auth?.profile?.phone || req.auth?.user?.user_metadata?.phone || '');
-
-      const whereOr = [];
-      if (authUserId) whereOr.push({ user_id: authUserId });
-      if (authEmail) whereOr.push({ customer_email: authEmail });
-      if (authPhone) whereOr.push({ customer_phone: authPhone });
-
-      if (!whereOr.length) {
+      if (!authUserId) {
         return res.status(403).json({ error: 'Order access denied' });
       }
 
@@ -209,7 +196,7 @@ export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraft
       const existing = await prisma.order.findFirst({
         where: {
           id: orderId,
-          OR: whereOr,
+          user_id: authUserId,
         },
         select: orderPaymentStateSelect,
       });

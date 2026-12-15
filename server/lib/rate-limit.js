@@ -1,35 +1,46 @@
 /**
  * Обмеження частоти запитів (in-memory) та готові ліміти для чутливих ендпоінтів.
+ *
+ * IP клієнта береться з `req.ip`. Заголовок X-Forwarded-For враховується лише тоді, коли в
+ * `payment-server.js` увімкнено `trust proxy` (змінна TRUST_PROXY): інакше клієнт міг би
+ * підставляти будь-яке значення й обходити ліміти.
  */
-const authRateLimitStore = new Map();
+const rateLimitStore = new Map();
+
+const SWEEP_INTERVAL_MS = 10 * 60 * 1000;
+const sweepTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of rateLimitStore) {
+    if (now > entry.resetAt) rateLimitStore.delete(key);
+  }
+}, SWEEP_INTERVAL_MS);
+sweepTimer.unref?.();
 
 function getClientIp(req) {
-  const forwarded = String(req.headers['x-forwarded-for'] || '')
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean)[0];
-
-  return forwarded || req.ip || req.socket?.remoteAddress || 'unknown';
+  return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
-function createRateLimiter({ windowMs, max, label }) {
+function createRateLimiter({ windowMs, max, label, keyFn = null }) {
   return (req, res, next) => {
-    const key = `${label}:${getClientIp(req)}`;
+    const subject = keyFn ? keyFn(req) : getClientIp(req);
+    // keyFn може повернути порожнє значення (немає чого лімітувати) — тоді пропускаємо
+    if (!subject) return next();
+
+    const key = `${label}:${subject}`;
     const now = Date.now();
-    const current = authRateLimitStore.get(key);
+    const current = rateLimitStore.get(key);
 
     if (!current || now > current.resetAt) {
-      authRateLimitStore.set(key, { count: 1, resetAt: now + windowMs });
+      rateLimitStore.set(key, { count: 1, resetAt: now + windowMs });
       return next();
     }
 
     if (current.count >= max) {
       res.setHeader('Retry-After', String(Math.ceil((current.resetAt - now) / 1000)));
-      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+      return res.status(429).json({ error: 'Забагато запитів. Спробуйте пізніше.' });
     }
 
     current.count += 1;
-    authRateLimitStore.set(key, current);
     return next();
   };
 }
@@ -39,6 +50,19 @@ const registerRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 5
 const orderRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20, label: 'order' });
 const paymentSessionRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20, label: 'payment-session' });
 
+// Скидання пароля: ліміт по IP, плюс окремий ліміт на конкретний акаунт, щоб не засипати власника листами.
+const forgotPasswordRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 5, label: 'forgot-password' });
+const forgotPasswordTargetRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 3,
+  label: 'forgot-password-target',
+  keyFn: (req) => String(req.body?.identifier || req.body?.email || req.body?.phone || '').trim().toLowerCase().slice(0, 200),
+});
+const resetPasswordRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, label: 'reset-password' });
+
+// Форма зворотного зв'язку
+const contactMessageRateLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, label: 'contact-message' });
+
 // Відгуки клієнтів: на сайті показуємо лише схвалені (status = published); нові потрапляють як pending.
 const reviewSubmitRateLimit = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, label: 'review-submit' });
 
@@ -47,5 +71,9 @@ export {
   registerRateLimiter,
   orderRateLimiter,
   paymentSessionRateLimiter,
+  forgotPasswordRateLimiter,
+  forgotPasswordTargetRateLimiter,
+  resetPasswordRateLimiter,
+  contactMessageRateLimiter,
   reviewSubmitRateLimit,
 };

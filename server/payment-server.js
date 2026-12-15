@@ -7,13 +7,13 @@ import { ensureProductUploadsDir, migrateEmbeddedProductImagesToFiles } from './
 import { createBasODataSyncService } from './bas-odata-sync.js';
 import { PHYSICAL_STORES } from './config/stores.js';
 import { securityHeaders } from './security-headers.js';
-import { serverPort, jwtSecret, allowedOrigins } from './lib/config.js';
+import { serverPort, jwtSecret, allowedOrigins, trustProxy, isProduction } from './lib/config.js';
 import { createSiteSettingsService } from './lib/site-settings.js';
 import { createTelegramService } from './lib/telegram.js';
 import { createInventoryService } from './lib/inventory.js';
 import { createOrderService } from './lib/order-service.js';
 import { createOrderCancellationService } from './lib/order-cancellation.js';
-import { createAuthGuards } from './lib/auth-guards.js';
+import { createAuthGuards, requireAdmin, requireOneCApi } from './lib/auth-guards.js';
 import { createSystemRouter } from './routes/system.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createSiteRouter } from './routes/site.js';
@@ -50,10 +50,13 @@ const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
 const app = express();
 app.disable('x-powered-by');
+// Без TRUST_PROXY req.ip — адреса сокета, а X-Forwarded-For ігнорується (інакше rate-limit обходиться підробкою заголовка).
+app.set('trust proxy', trustProxy);
+if (isProduction && !trustProxy) {
+  console.warn('[server] TRUST_PROXY не задано: за reverse-proxy усі клієнти матимуть одну IP-адресу для rate-limit. Задайте TRUST_PROXY=1 для nginx.');
+}
 app.use(securityHeaders());
 
-app.use(express.json({ limit: '25mb' }));
-app.use(express.urlencoded({ extended: false }));
 
 app.use((req, res, next) => {
   const origin = String(req.headers.origin || '').trim();
@@ -88,7 +91,7 @@ const {
   resolvePromoConfig,
 } = createSiteSettingsService({ prisma });
 const { notifyPickupOrderEvent } = createTelegramService({ prisma });
-const { requireAuth } = createAuthGuards({ prisma });
+const { requireAuth, optionalAuth } = createAuthGuards({ prisma });
 const { ensurePhysicalStoresSeeded, syncInventoryFromOneC } = createInventoryService({ prisma });
 const {
   recordPaymentLog,
@@ -103,6 +106,17 @@ const { applyOrderCancellationFlow } = createOrderCancellationService({
   recordPaymentLog,
 });
 
+// --- Парсинг тіла запиту ---
+// Ліміти залежать від ендпоінта: великі JSON приймаємо лише після перевірки прав (щоб анонім не змушував
+// сервер розбирати десятки мегабайтів), для решти — 100 КБ. Повторний express.json пропускає вже розібране тіло.
+app.use(['/api/admin/products', '/api/admin/product-description-images'], requireAuth, requireAdmin, express.json({ limit: '25mb' })); // фото в base64
+app.use('/api/admin', requireAuth, requireAdmin, express.json({ limit: '2mb' }));
+app.use('/api/integrations/1c/inventory', requireOneCApi, express.json({ limit: '25mb' })); // повний список залишків
+const defaultJsonParser = express.json({ limit: '100kb' });
+// /api/1c/exchange має власну Basic-авторизацію та парсери (у т.ч. сторінки OData до 50 МБ) всередині роутера
+app.use((req, res, next) => (req.path.startsWith('/api/1c/exchange') ? next() : defaultJsonParser(req, res, next)));
+app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+
 // --- Маршрути. Усередині роутерів порядок збережено; між роутерами шляхи не перетинаються. ---
 app.use(createSystemRouter({ prisma }));
 app.use(createAuthRouter({ prisma, requireAuth }));
@@ -115,6 +129,7 @@ app.use(createFavoritesRouter({ prisma, requireAuth }));
 app.use(createOrdersRouter({
   applyOrderCancellationFlow,
   buildOrderDraftFromPayload,
+  optionalAuth,
   notifyPickupOrderEvent,
   persistOrderFromDraft,
   prisma,
@@ -138,7 +153,7 @@ app.use(createAdminSettingsRouter({
   saveHomePageSettings,
   savePromotionsSettings,
 }));
-app.use(createPaymentsRouter({ buildOrderDraftFromPayload, prisma, recordPaymentLog }));
+app.use(createPaymentsRouter({ buildOrderDraftFromPayload, optionalAuth, prisma, recordPaymentLog }));
 app.use(createLiqPayWebhookRouter({
   notifyPickupOrderEvent,
   persistOrderFromDraft,
@@ -148,6 +163,15 @@ app.use(createLiqPayWebhookRouter({
   validateDraftStockForFulfillment,
 }));
 app.use(createNovaPoshtaRouter());
+
+// Єдиний обробник помилок: JSON замість HTML зі stack trace (завеликий або зіпсований JSON тощо)
+// eslint-disable-next-line no-unused-vars
+app.use((error, _req, res, _next) => {
+  if (error?.type === 'entity.too.large') return res.status(413).json({ error: 'Запит завеликий' });
+  if (error?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Некоректний JSON у запиті' });
+  console.error('[server] unhandled error:', error);
+  return res.status(error?.status || 500).json({ error: 'Внутрішня помилка сервера' });
+});
 
 async function startServer() {
   await ensureProductUploadsDir();

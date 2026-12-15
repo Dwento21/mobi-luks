@@ -2,6 +2,7 @@
  * Автентифікація без доступу до БД: JWT, паролі, cookies, CSRF.
  */
 import crypto from 'node:crypto';
+import { promisify } from 'node:util';
 import { jwtVerify, SignJWT } from 'jose';
 import {
   authCookieName,
@@ -12,6 +13,8 @@ import {
   jwtSecretKey,
 } from './config.js';
 
+const pbkdf2Async = promisify(crypto.pbkdf2);
+
 async function signToken(payload) {
   if (!jwtSecretKey) throw new Error('JWT secret is not configured');
 
@@ -19,6 +22,8 @@ async function signToken(payload) {
   const token = new SignJWT({
     email: payload?.email || '',
     isAdmin: payload?.isAdmin === true,
+    // версія сесій користувача: зміна пароля збільшує її в БД і знецінює всі раніше видані токени
+    tv: Math.max(0, Math.floor(Number(payload?.tokenVersion) || 0)),
   })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setSubject(String(payload?.sub || ''));
@@ -43,20 +48,24 @@ async function verifyToken(token) {
   }
 }
 
-function hashPassword(password) {
+// Асинхронно (thread pool), щоб хешування не блокувало event loop і весь сервер
+async function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
   const iterations = 120000;
-  const hash = crypto.pbkdf2Sync(password, salt, iterations, 64, 'sha512').toString('hex');
+  const hash = (await pbkdf2Async(password, salt, iterations, 64, 'sha512')).toString('hex');
   return `pbkdf2$${iterations}$${salt}$${hash}`;
 }
 
-function verifyPassword(password, storedHash) {
+async function verifyPassword(password, storedHash) {
   const [method, iterString, salt, originalHash] = String(storedHash || '').split('$');
   if (method !== 'pbkdf2' || !iterString || !salt || !originalHash) return false;
   const iterations = Number(iterString);
   if (!Number.isFinite(iterations) || iterations <= 0) return false;
-  const hash = crypto.pbkdf2Sync(password, salt, iterations, 64, 'sha512').toString('hex');
-  return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(originalHash, 'hex'));
+  const hash = (await pbkdf2Async(password, salt, iterations, 64, 'sha512')).toString('hex');
+  const expected = Buffer.from(originalHash, 'hex');
+  const actual = Buffer.from(hash, 'hex');
+  if (expected.length !== actual.length) return false;
+  return crypto.timingSafeEqual(actual, expected);
 }
 
 function parseCookies(cookieHeader) {

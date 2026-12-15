@@ -2,7 +2,8 @@
  * Публічні налаштування сайту, промокоди, форма зворотного зв'язку.
  */
 import express from 'express';
-import { normalizeEmail } from '../lib/common.js';
+import { normalizeEmail, isLikelyEmail } from '../lib/common.js';
+import { contactMessageRateLimiter } from '../lib/rate-limit.js';
 
 export function createSiteRouter({ getHomePageSettings, prisma, resolvePromoConfig }) {
   const router = express.Router();
@@ -36,7 +37,7 @@ export function createSiteRouter({ getHomePageSettings, prisma, resolvePromoConf
     }
   });
 
-  router.post('/api/contact-messages', async (req, res) => {
+  router.post('/api/contact-messages', contactMessageRateLimiter, async (req, res) => {
     try {
       const name = String(req.body?.name || '').trim();
       const email = normalizeEmail(req.body?.email);
@@ -44,7 +45,13 @@ export function createSiteRouter({ getHomePageSettings, prisma, resolvePromoConf
       const message = String(req.body?.message || '').trim();
 
       if (!name || !email || !subject || !message) {
-        return res.status(400).json({ error: 'name, email, subject and message are required' });
+        return res.status(400).json({ error: 'Заповніть імʼя, email, тему та повідомлення' });
+      }
+      if (!isLikelyEmail(email)) {
+        return res.status(400).json({ error: 'Вкажіть коректний email' });
+      }
+      if (name.length > 100 || email.length > 200 || subject.length > 200 || message.length > 3000) {
+        return res.status(400).json({ error: 'Занадто довгий текст: імʼя до 100, тема до 200, повідомлення до 3000 символів' });
       }
 
       await prisma.contactMessage.create({

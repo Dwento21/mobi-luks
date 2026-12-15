@@ -426,7 +426,7 @@ export default function Checkout() {
 
   const createAccountIfNeeded = async () => {
     if (isAuthenticated || !formData.createAccount) return null;
-    if (!formData.password || formData.password.length < 6) throw new Error('Пароль мінімум 6 символів');
+    if (!formData.password || formData.password.length < 8) throw new Error('Пароль мінімум 8 символів');
     if (formData.password !== formData.confirmPassword) throw new Error('Паролі не співпадають');
 
     const payload = await signUp({

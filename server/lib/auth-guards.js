@@ -39,6 +39,9 @@ export function createAuthGuards({ prisma }) {
     });
     if (!user) return null;
 
+    // токен виданий до зміни пароля (версії не збігаються) — недійсний
+    if ((Number(payload.tv) || 0) !== (user.token_version || 0)) return null;
+
     return {
       token,
       ...toAuthPayload(user),
@@ -61,7 +64,20 @@ export function createAuthGuards({ prisma }) {
     }
   }
 
-  return { requireAuth };
+  // Не вимагає входу: якщо сесія валідна — заповнює req.auth, інакше пропускає як гостя
+  async function optionalAuth(req, _res, next) {
+    try {
+      if (jwtSecret) {
+        const auth = await authFromRequest(req);
+        if (auth) req.auth = auth;
+      }
+    } catch {
+      // гість
+    }
+    return next();
+  }
+
+  return { requireAuth, optionalAuth };
 }
 
 export { requireAdmin, requireOneCApi };

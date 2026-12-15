@@ -79,8 +79,8 @@ export default function ResetPassword() {
       return;
     }
 
-    if (!password || password.length < 6) {
-      toast.error('Новий пароль має містити мінімум 6 символів');
+    if (!password || password.length < 8) {
+      toast.error('Новий пароль має містити мінімум 8 символів');
       return;
     }
 

@@ -34,7 +34,7 @@ function isLikelyPhone(value) {
 function createNumericCode(length = 6) {
   const min = 10 ** (length - 1);
   const max = (10 ** length) - 1;
-  return String(Math.floor(Math.random() * (max - min + 1)) + min);
+  return String(crypto.randomInt(min, max + 1));
 }
 
 function parseProductId(value) {

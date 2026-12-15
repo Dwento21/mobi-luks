@@ -16,6 +16,12 @@ const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
 const CURRENCY = 'UAH';
 
+// Seed створює демо-товари та демо-замовлення — на бойовій БД йому робити нічого.
+if (process.env.NODE_ENV === 'production' && process.env.SEED_ALLOW_PRODUCTION !== 'true') {
+  console.error('[db:seed] Відмова: NODE_ENV=production. Демо-дані не потрібні на бойовому сервері (SEED_ALLOW_PRODUCTION=true — на власний ризик).');
+  process.exit(1);
+}
+
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
   const iterations = 120000;
@@ -24,7 +30,17 @@ function hashPassword(password) {
 }
 
 async function seedAdminUser() {
-  const email = 'admin@gmail.com';
+  // Облікові дані адміна задаються лише через env — вшитих у код паролів немає
+  const email = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  const password = String(process.env.ADMIN_PASSWORD || '');
+  if (!email || !password) {
+    console.warn('[db:seed] ADMIN_EMAIL / ADMIN_PASSWORD не задано — адміна не створено.');
+    return;
+  }
+  if (password.length < 12) {
+    throw new Error('ADMIN_PASSWORD має містити щонайменше 12 символів');
+  }
+
   const user = await prisma.user.upsert({
     where: { email },
     update: {
@@ -33,7 +49,7 @@ async function seedAdminUser() {
     create: {
       id: crypto.randomUUID(),
       email,
-      password_hash: hashPassword('Admin123!'),
+      password_hash: hashPassword(password),
       is_admin: true,
     },
   });

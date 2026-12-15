@@ -51,9 +51,22 @@ const statusWhitelist = new Set([
   ORDER_STATUS_REFUNDED,
   ORDER_STATUS_ERROR,
 ]);
-const resetTokenTtlMinutes = Number(process.env.PASSWORD_RESET_TTL_MINUTES || 60);
+const resetTokenTtlMinutes = Number(process.env.PASSWORD_RESET_TTL_MINUTES || 30);
 const emailRegex = /^\S+@\S+\.\S+$/;
 const isProduction = process.env.NODE_ENV === 'production';
+// Діагностика скидання пароля (токен у відповіді API / посилання в консолі). Лише явно і лише поза production.
+const debugPasswordResetEnabled = !isProduction && String(process.env.ENABLE_DEBUG_RESET || '').trim().toLowerCase() === 'true';
+
+// TRUST_PROXY: скільки reverse-proxy стоїть перед Node (1 для nginx). Порожньо/0/false — заголовку X-Forwarded-For не вірити.
+function parseTrustProxy(rawValue) {
+  const value = String(rawValue ?? '').trim().toLowerCase();
+  if (!value || value === 'false' || value === '0') return false;
+  if (value === 'true') return true;
+  const hops = Number(value);
+  if (Number.isInteger(hops) && hops > 0) return hops;
+  return String(rawValue).trim(); // 'loopback', підмережі тощо — як у Express
+}
+const trustProxy = parseTrustProxy(process.env.TRUST_PROXY);
 
 const jwtSecretKey = jwtSecret ? new TextEncoder().encode(jwtSecret) : null;
 const telegramBotToken = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
@@ -94,6 +107,8 @@ export {
   resetTokenTtlMinutes,
   emailRegex,
   isProduction,
+  debugPasswordResetEnabled,
+  trustProxy,
   jwtSecretKey,
   telegramBotToken,
   telegramAdminChatId,

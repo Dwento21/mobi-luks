@@ -34,6 +34,11 @@ export default function Register() {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
+    if (formData.password.length < 8 || formData.password.length > 128) {
+      toast.error('Пароль має містити від 8 до 128 символів');
+      return;
+    }
+
     if (formData.password !== formData.confirmPassword) {
       toast.error('Паролі не співпадають');
       return;

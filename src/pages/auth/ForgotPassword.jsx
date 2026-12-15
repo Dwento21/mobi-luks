@@ -51,7 +51,7 @@ export default function ForgotPassword() {
         <div className="text-center">
           <img src="/images/logo.svg" alt="Мобі-Люкс" className="mx-auto h-12 w-auto mb-4" />
           <h2 className="text-3xl font-bold text-zinc-900">Забули пароль?</h2>
-          <p className="mt-2 text-sm text-zinc-500">Введіть email або телефон, щоб отримати одноразовий токен/код для скидання.</p>
+          <p className="mt-2 text-sm text-zinc-500">Введіть email або телефон від акаунта — ми надішлемо на його email посилання для скидання пароля.</p>
         </div>
 
         <form className="space-y-5" onSubmit={handleSubmit}>
@@ -70,7 +70,7 @@ export default function ForgotPassword() {
           </div>
 
           <Button type="submit" disabled={isLoading} className="w-full h-12 text-lg rounded-xl bg-orange-500 hover:bg-orange-600 text-white">
-            {isLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Надіслати код'}
+            {isLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Надіслати посилання'}
           </Button>
         </form>
 
