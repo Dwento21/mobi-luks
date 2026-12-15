@@ -62,6 +62,22 @@ export default function Layout() {
   const [isLoadingCatalogCategories, setIsLoadingCatalogCategories] = useState(true);
   const [isCatalogOpen, setIsCatalogOpen] = useState(false);
   const [isMobileCatalogOpen, setIsMobileCatalogOpen] = useState(false);
+  const [isMobileSearchHidden, setIsMobileSearchHidden] = useState(false);
+
+  // Мобільна шапка: пошук ховається при прокручуванні вниз і повертається при русі вгору (або біля верху сторінки)
+  useEffect(() => {
+    let lastY = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      const delta = y - lastY;
+      if (y < 80) setIsMobileSearchHidden(false);
+      else if (delta > 6) setIsMobileSearchHidden(true);
+      else if (delta < -6) setIsMobileSearchHidden(false);
+      if (Math.abs(delta) > 6) lastY = y;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   const catalogMenuRef = useRef(null);
   const searchBoxRef = useRef(null);
   const catalogRequestIdRef = useRef(0);
@@ -238,7 +254,10 @@ export default function Layout() {
         </div>
       </div>
 
-      <header className="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-zinc-200">
+      {/* Mobile: шапка фіксована; проміжок (spacer) тримає місце, а рядок пошуку ховається при прокручуванні вниз
+          і повертається при русі вгору, тож контент не стрибає. Від sm: звичайний sticky. */}
+      <div className="max-sm:h-[113px] sm:contents">
+      <header className="max-sm:fixed max-sm:inset-x-0 max-sm:top-0 sm:sticky sm:top-0 z-50 bg-white sm:bg-white/80 backdrop-blur-md border-b border-zinc-200">
         <div className="container mx-auto px-4 sm:px-6 md:px-7 xl:px-9 min-h-14 sm:min-h-16 py-2 sm:py-0 flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-2 sm:gap-4">
           <div className="flex items-center gap-4 md:hidden shrink-0">
             <Sheet>
@@ -396,7 +415,7 @@ export default function Layout() {
             Товари в магазинах
           </Link>
 
-          <form onSubmit={submitSearch} ref={searchBoxRef} className="flex order-last basis-full sm:order-none sm:basis-auto sm:flex-[0_1_560px] items-center gap-2 min-w-0 sm:ml-auto">
+          <form onSubmit={submitSearch} ref={searchBoxRef} className={`flex order-last basis-full sm:order-none sm:basis-auto sm:flex-[0_1_560px] items-center gap-2 min-w-0 sm:ml-auto ${isMobileSearchHidden ? 'max-sm:hidden' : ''}`}>
             <div className="relative flex-1 min-w-0">
               <Search className="w-4 h-4 text-orange-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <Input
@@ -525,6 +544,7 @@ export default function Layout() {
           </div>
         </div>
       </header>
+      </div>
 
       <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col outline-none">
         <Outlet />
@@ -571,6 +591,11 @@ export default function Layout() {
               <li>
                 <Link to="/delivery" className="hover:text-white transition-colors">
                   Доставка та оплата
+                </Link>
+              </li>
+              <li>
+                <Link to="/returns" className="hover:text-white transition-colors">
+                  Повернення й обмін
                 </Link>
               </li>
               <li>

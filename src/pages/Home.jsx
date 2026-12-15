@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
-import { ArrowRight, ChevronLeft, ChevronRight, CreditCard, MapPin, Smartphone, Store, Truck } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, CreditCard, MapPin, Store, Truck } from 'lucide-react';
 import { fetchHomeSummary, fetchProductsPage } from '@/lib/storeApi';
-import { addToCart } from '@/lib/cart';
+import ProductCard from '@/components/ProductCard';
 import { buildOrganizationJsonLd, useSeo } from '@/lib/seo';
 import { hasProductPhoto } from '@/lib/images';
 import { formatUAH } from '@/lib/currency';
@@ -12,51 +12,6 @@ const SHELF_SIZE = 12;
 
 function hasRealImage(product) {
   return hasProductPhoto(product?.image);
-}
-
-function ProductCard({ product }) {
-  return (
-    <Link
-      to={`/product/${product.slug || product.id}`}
-      className="group flex w-[200px] shrink-0 snap-start flex-col rounded-2xl border border-zinc-200 bg-white p-3 transition-shadow hover:shadow-lg sm:w-[220px]"
-    >
-      <div className="relative mb-3 flex aspect-square items-center justify-center overflow-hidden rounded-xl bg-zinc-50">
-        {hasRealImage(product) ? (
-          <img src={product.image} alt={product.name} className="product-image-contain mix-blend-multiply transition-transform duration-300 group-hover:scale-105" />
-        ) : (
-          <Smartphone className="h-14 w-14 text-zinc-300" strokeWidth={1.25} />
-        )}
-        {product.oldPrice && product.oldPrice > product.price ? (
-          <span className="absolute left-2 top-2 rounded-full bg-brand-gold px-2 py-0.5 font-heading text-xs font-bold text-black">−{Math.round((1 - product.price / product.oldPrice) * 100)}%</span>
-        ) : product.badge ? <span className="absolute left-2 top-2 rounded-full bg-zinc-900 px-2 py-0.5 text-xs text-white">{product.badge}</span> : null}
-      </div>
-      <div className="mb-1 text-xs text-zinc-500">{product.brand !== 'Unknown' ? product.brand : ''}</div>
-      <h3 className="mb-3 line-clamp-2 min-h-[2.5rem] text-sm font-medium leading-5 text-zinc-900 group-hover:text-orange-600">{product.modelName || product.name}</h3>
-      <div className="mt-auto">
-        <div className="mb-1 flex items-baseline gap-2">
-          <span className="text-lg font-bold text-zinc-900">
-            {product.priceFrom != null && (product.priceFrom < product.price || product.memoryCount > 1) ? <span className="mr-1 text-xs font-medium text-zinc-500">від</span> : null}
-            {formatUAH(product.priceFrom != null ? Math.min(product.priceFrom, product.price) : product.price)}
-          </span>
-          {product.oldPrice ? <span className="text-xs text-zinc-400 line-through">{formatUAH(product.oldPrice)}</span> : null}
-        </div>
-        <div className="mb-3 flex items-center gap-1 text-xs text-green-600">
-          <span className="h-1.5 w-1.5 rounded-full bg-green-500" /> В наявності
-        </div>
-        <button
-          type="button"
-          onClick={(event) => {
-            event.preventDefault();
-            addToCart(product);
-            toast.success(`${product.name} додано до кошика`);
-          }}
-          className="h-11 sm:h-9 w-full rounded-lg bg-orange-500 font-heading text-sm font-bold text-zinc-950 transition-colors hover:bg-orange-600"
-        >
-          В кошик
-        </button>
-      </div>
-    </Link>
-  );
 }
 
 function Shelf({ title, subtitle, products, href }) {
@@ -92,7 +47,7 @@ function Shelf({ title, subtitle, products, href }) {
         </div>
       </div>
       <div ref={trackRef} className="-mx-1 flex snap-x gap-4 overflow-x-auto px-1 pb-3 [scrollbar-width:thin]">
-        {products.map((product) => <ProductCard key={product.id} product={product} />)}
+        {products.map((product) => <ProductCard key={product.id} product={product} variant="shelf" />)}
       </div>
     </section>
   );

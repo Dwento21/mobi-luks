@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { CheckCircle2, Clock3, CreditCard, HeadphonesIcon, Mail, MessageSquare, Phone, RefreshCcw, SendHorizontal, ShieldCheck, Truck, Zap } from 'lucide-react';
 import { FREE_NOVA_POSHTA_THRESHOLD } from '@/lib/commerce';
@@ -188,7 +189,7 @@ function DeliveryPage() {
           <div className="bg-white border border-zinc-200 rounded-xl p-5 text-center">
             <RefreshCcw className="w-5 h-5 text-orange-600 mx-auto mb-2" />
             <p className="font-semibold text-zinc-900 mb-1">Повернення</p>
-            <p className="text-sm text-zinc-600">Обмін або повернення протягом 14 днів згідно законодавства України.</p>
+            <p className="text-sm text-zinc-600">Обмін або повернення протягом 14 днів згідно законодавства України. <Link to="/returns" className="font-semibold text-orange-700 hover:underline">Докладніше</Link></p>
           </div>
           <div className="bg-white border border-zinc-200 rounded-xl p-5 text-center">
             <Clock3 className="w-5 h-5 text-orange-600 mx-auto mb-2" />
@@ -361,8 +362,65 @@ function ContactsPage() {
   );
 }
 
+function ReturnsPage() {
+  useSeo({
+    title: 'Повернення й обмін',
+    description: 'Як повернути або обміняти товар у Мобі-Люкс: терміни, гарантійні випадки та до кого звернутися в Городенці.',
+    jsonLd: buildBreadcrumbJsonLd([{ name: 'Головна', path: '/' }, { name: 'Повернення й обмін', path: '/returns' }]),
+  });
+  return (
+    <div className="bg-zinc-50 min-h-screen py-10">
+      <div className="container mx-auto px-4 max-w-3xl">
+        <div className="text-center mb-8">
+          <h1 className="text-4xl font-bold text-zinc-900 mb-3">Повернення й обмін</h1>
+          <p className="text-zinc-600">Обмін, повернення та гарантійні звернення — відповідно до законодавства України.</p>
+        </div>
+
+        <div className="space-y-4">
+          <section className="bg-white border border-zinc-200 rounded-2xl p-6">
+            <h2 className="text-xl font-semibold text-zinc-900 mb-3 flex items-center gap-2">
+              <RefreshCcw className="w-5 h-5 text-orange-600" /> Обмін або повернення протягом 14 днів
+            </h2>
+            <ul className="text-sm text-zinc-600 list-disc pl-5 space-y-1.5">
+              <li>Обмін або повернення товару належної якості — протягом 14 днів згідно із Законом України «Про захист прав споживачів».</li>
+              <li>Товар має зберегти товарний вигляд і комплектацію, а в покупця мають бути документи про покупку.</li>
+              <li>Для окремих категорій товарів закон встановлює винятки. Уточніть умови для вашого товару в магазині до покупки.</li>
+            </ul>
+          </section>
+
+          <section className="bg-white border border-zinc-200 rounded-2xl p-6">
+            <h2 className="text-xl font-semibold text-zinc-900 mb-3 flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-orange-600" /> Гарантійні випадки
+            </h2>
+            <ul className="text-sm text-zinc-600 list-disc pl-5 space-y-1.5">
+              <li>Офіційна гарантія виробника — від 12 до 24 місяців, залежно від товару.</li>
+              <li>Якщо виявили дефект, зверніться в магазин або зателефонуйте нам. Ми підкажемо, що робити далі.</li>
+            </ul>
+          </section>
+
+          <section className="bg-white border border-zinc-200 rounded-2xl p-6">
+            <h2 className="text-xl font-semibold text-zinc-900 mb-3 flex items-center gap-2">
+              <Phone className="w-5 h-5 text-orange-600" /> Як оформити звернення
+            </h2>
+            <ol className="text-sm text-zinc-600 list-decimal pl-5 space-y-1.5">
+              <li>Зателефонуйте щодня з 08:00 до 18:00: <a href="tel:+380980203333" className="font-semibold text-zinc-900 hover:text-orange-700">+38 (098) 020-33-33</a> або <a href="tel:+380680203333" className="font-semibold text-zinc-900 hover:text-orange-700">+38 (068) 020-33-33</a>.</li>
+              <li>Назвіть номер замовлення, якщо купували на сайті.</li>
+              <li>Принесіть товар у будь-який із наших магазинів у Городенці. <Link to="/contacts" className="font-semibold text-orange-700 hover:underline">Адреси магазинів</Link>.</li>
+            </ol>
+            <p className="text-sm text-zinc-600 mt-4">
+              Якщо замовлення ще не виконано, його можна скасувати в особистому кабінеті.
+              Повні умови — у розділі <Link to="/terms" className="font-semibold text-orange-700 hover:underline">«Умови використання»</Link>.
+            </p>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Info({ page }) {
   if (page === 'delivery') return <DeliveryPage />;
+  if (page === 'returns') return <ReturnsPage />;
   if (page === 'contacts') return <ContactsPage />;
   return <AboutPage />;
 }

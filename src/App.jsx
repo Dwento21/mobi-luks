@@ -78,6 +78,7 @@ export default function App() {
               <Route path="compare" element={<Compare />} />
               <Route path="about" element={<Info page="about" />} />
               <Route path="delivery" element={<Info page="delivery" />} />
+              <Route path="returns" element={<Info page="returns" />} />
               <Route path="contacts" element={<Info page="contacts" />} />
               <Route path="terms" element={<Terms />} />
               <Route path="privacy" element={<Privacy />} />

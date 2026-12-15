@@ -1,22 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ChevronDown, ChevronLeft, ChevronRight, Filter, SlidersHorizontal, Star, Heart, ShoppingCart, Search, X, Scale } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Filter, SlidersHorizontal, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import PaginationControls from '@/components/PaginationControls';
+import ProductCard from '@/components/ProductCard';
 import {
   buildCategoryShopPath as buildCanonicalCategoryShopPath,
   getCanonicalCategoryLabel as getCanonicalCategoryDisplayLabel,
   getCategorySemanticType,
 } from '@/lib/category';
 import { fetchProductCategories, fetchProductFacets, fetchProductsPage } from '@/lib/storeApi';
-import { addToCart } from '@/lib/cart';
 import { formatUAH } from '@/lib/currency';
 import useFavorites from '@/hooks/useFavorites';
 import useCompare from '@/hooks/useCompare';
@@ -892,9 +891,9 @@ export default function Shop({ isHomeCatalog = false }) {
 
   return (
     <div className="bg-zinc-50 min-h-screen pb-16">
-      <div className="bg-white border-b border-zinc-200 pt-8 pb-10">
+      <div className="bg-white border-b border-zinc-200 pt-4 pb-5 sm:pt-8 sm:pb-10">
         <div className="container mx-auto px-4">
-          <div className="flex items-center gap-2 text-sm text-zinc-500 mb-4">
+          <div className="flex items-center gap-2 text-sm text-zinc-500 mb-2 sm:mb-4">
             <Link to="/" className="hover:text-zinc-900">Головна</Link>
             <ChevronRight className="w-4 h-4" />
             <span className="text-zinc-900">{formatCategoryLabel(activeCategory)}</span>
@@ -989,7 +988,7 @@ export default function Shop({ isHomeCatalog = false }) {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-[1fr_260px] gap-3">
-                <div className="text-sm text-zinc-500 flex items-center">
+                <div className="hidden md:flex text-sm text-zinc-500 items-center">
                   Вибрана категорія: <span className="ml-1 font-medium text-zinc-900">{formatCategoryLabel(activeCategory)}</span>
                 </div>
                 <select
@@ -1054,116 +1053,30 @@ export default function Shop({ isHomeCatalog = false }) {
               <>
                 <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
                   {products.map((product) => (
-                    <article key={product.id} className="group bg-white rounded-2xl border border-zinc-200 overflow-hidden hover:shadow-lg transition-shadow">
-                      <Link to={`/product/${product.slug || product.id}`} className="relative block bg-zinc-50 p-3 aspect-[4/3]">
-                        {product.oldPrice && product.oldPrice > product.price ? (
-                          <span className="absolute left-2 top-2 z-10 rounded-full bg-brand-gold px-2 py-0.5 font-heading text-xs font-bold text-black">−{Math.round((1 - product.price / product.oldPrice) * 100)}%</span>
-                        ) : null}
-                        <img
-                          src={product.image}
-                          alt={product.name}
-                          loading="lazy"
-                          className="product-image-contain-compact mix-blend-multiply group-hover:scale-105 transition-transform duration-300"
-                        />
-                      </Link>
-
-                      <div className="p-3">
-                        <div className="flex items-center justify-between mb-1">
-                          {product.reviews > 0 ? (
-                            <div className="flex items-center gap-1 text-xs text-zinc-500">
-                              <Star className="w-3 h-3 fill-yellow-400 text-yellow-400" />
-                              <span>{product.rating.toFixed(1)}</span>
-                              <span>({product.reviews})</span>
-                            </div>
-                          ) : (
-                            <span className="whitespace-nowrap text-xs text-zinc-400">{product.inStock ? 'В наявності' : 'Немає в наявності'}</span>
-                          )}
-
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const result = toggleCompare(product);
-                                if (result.reason === 'added') toast.success('Товар додано до порівняння');
-                                else if (result.reason === 'removed') toast.success('Товар прибрано з порівняння');
-                                else if (result.reason === 'limit') toast.error('У порівнянні може бути до 4 товарів');
-                              }}
-                              className={`hidden sm:flex w-8 h-8 rounded-full border items-center justify-center ${
-                                isInCompare(product.id)
-                                  ? 'text-orange-600 border-orange-200 bg-orange-50'
-                                  : 'text-zinc-500 border-zinc-200 hover:text-orange-600'
-                              }`}
-                              title={isInCompare(product.id) ? 'Прибрати з порівняння' : 'Додати до порівняння'}
-                            >
-                              <Scale className="w-4 h-4" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  const nowFavorite = await toggleFavorite(product.id);
-                                  toast.success(nowFavorite ? 'Додано в обране' : 'Прибрано з обраного');
-                                } catch (favError) {
-                                  toast.error(favError?.message || 'Не вдалося оновити обране');
-                                }
-                              }}
-                              className={`w-11 h-11 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center ${
-                                isFavorite(product.id)
-                                  ? 'text-red-500 border-red-200 bg-red-50'
-                                  : 'text-zinc-500 border-zinc-200 hover:text-red-500'
-                              }`}
-                            >
-                              <Heart className={`w-4 h-4 ${isFavorite(product.id) ? 'fill-red-500' : ''}`} />
-                            </button>
-                          </div>
-                        </div>
-
-                        <Link
-                          to={`/product/${product.slug || product.id}`}
-                          title={product.name}
-                          className="block min-h-[2.75rem] font-medium leading-snug text-zinc-900 line-clamp-2 hover:text-orange-600"
-                        >
-                          {product.modelName || product.name}
-                        </Link>
-                        {product.colorCount > 1 ? (
-                          <p className="mt-1 text-xs text-zinc-500">{product.colorCount} {product.colorCount < 5 ? 'кольори' : 'кольорів'}</p>
-                        ) : null}
-
-                        <div className="mt-4 flex items-end justify-between gap-2">
-                          <div>
-                            {product.oldPrice ? (
-                              <p className="text-xs line-through text-zinc-400">{formatUAH(product.oldPrice)}</p>
-                            ) : null}
-                            <p className="text-base font-bold text-zinc-900">
-                              {product.priceFrom != null && (product.priceFrom < product.price || product.memoryCount > 1) ? <span className="mr-1 text-xs font-medium text-zinc-500">від</span> : null}
-                              {formatUAH(product.priceFrom != null ? Math.min(product.priceFrom, product.price) : product.price)}
-                            </p>
-                          </div>
-
-                          <Button
-                            size="icon"
-                            disabled={!product.inStock}
-                            onClick={() => {
-                              addToCart(product);
-                              toast.success('Товар додано в кошик');
-                            }}
-                            className="rounded-xl"
-                            title={product.inStock ? 'Додати в кошик' : 'Немає в наявності'}
-                          >
-                            {product.inStock ? <ShoppingCart className="w-4 h-4" /> : <X className="w-4 h-4" />}
-                          </Button>
-                        </div>
-
-                        <div className="max-h-0 overflow-hidden opacity-0 transition-all duration-300 group-hover:mt-3 group-hover:max-h-24 group-hover:opacity-100">
-                          <div className="flex flex-wrap gap-1">
-                            <Badge variant="secondary">{formatCategoryLabel(product.category)}</Badge>
-                            {product.specs?.ram ? <Badge variant="secondary">{String(product.specs.ram)}</Badge> : null}
-                            {product.specs?.storage ? <Badge variant="secondary">{String(product.specs.storage)}</Badge> : null}
-                          </div>
-                        </div>
-                      </div>
-                    </article>
+                    <ProductCard
+                      key={product.id}
+                      product={product}
+                      compare={{
+                        active: isInCompare(product.id),
+                        onToggle: () => {
+                          const result = toggleCompare(product);
+                          if (result.reason === 'added') toast.success('Товар додано до порівняння');
+                          else if (result.reason === 'removed') toast.success('Товар прибрано з порівняння');
+                          else if (result.reason === 'limit') toast.error('У порівнянні може бути до 4 товарів');
+                        },
+                      }}
+                      favorite={{
+                        active: isFavorite(product.id),
+                        onToggle: async () => {
+                          try {
+                            const nowFavorite = await toggleFavorite(product.id);
+                            toast.success(nowFavorite ? 'Додано в обране' : 'Прибрано з обраного');
+                          } catch (favError) {
+                            toast.error(favError?.message || 'Не вдалося оновити обране');
+                          }
+                        },
+                      }}
+                    />
                   ))}
                 </div>
 
