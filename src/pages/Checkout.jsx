@@ -404,6 +404,7 @@ export default function Checkout() {
         shipping: {
           city: deliveryMethod === 'pickup' ? selectedPickupStore?.name || '' : formData.city,
           branch: deliveryMethod === 'pickup' ? selectedPickupStore?.address || '' : formData.branch,
+          storeId: deliveryMethod === 'pickup' ? selectedPickupStore?.id || '' : '',
           cityRef: deliveryMethod === 'novaposhta' ? selectedCityRef : null,
           warehouseRef: deliveryMethod === 'novaposhta' ? selectedWarehouseRef : null,
         },

@@ -54,6 +54,9 @@ const statusWhitelist = new Set([
 const resetTokenTtlMinutes = Number(process.env.PASSWORD_RESET_TTL_MINUTES || 30);
 const emailRegex = /^\S+@\S+\.\S+$/;
 const isProduction = process.env.NODE_ENV === 'production';
+if (isProduction && !process.env.SITE_URL) {
+  console.warn('[config] SITE_URL не задано: sitemap.xml і robots.txt міститимуть адресу localhost');
+}
 // Діагностика скидання пароля (токен у відповіді API / посилання в консолі). Лише явно і лише поза production.
 const debugPasswordResetEnabled = !isProduction && String(process.env.ENABLE_DEBUG_RESET || '').trim().toLowerCase() === 'true';
 

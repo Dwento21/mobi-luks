@@ -69,133 +69,6 @@ function uniqueStrings(values) {
   return result;
 }
 
-function toArray(value) {
-  if (Array.isArray(value)) return value;
-  if (value == null) return [];
-  return [value];
-}
-
-function getSpecsValue(specs, keys) {
-  for (const key of keys) {
-    const value = specs?.[key];
-    if (value == null) continue;
-    const normalized = String(value).trim();
-    if (normalized) return value;
-  }
-  return null;
-}
-
-function parseBooleanLike(value) {
-  if (typeof value === 'boolean') return value;
-  const normalized = normalizeFilterValue(value);
-  if (!normalized) return null;
-  if (['true', '1', 'yes', 'так', 'y'].includes(normalized)) return true;
-  if (['false', '0', 'no', 'ні', 'n'].includes(normalized)) return false;
-  return null;
-}
-
-function flattenText(value, output = []) {
-  if (value == null) return output;
-  if (Array.isArray(value)) {
-    value.forEach((item) => flattenText(item, output));
-    return output;
-  }
-  if (typeof value === 'object') {
-    Object.entries(value).forEach(([key, item]) => {
-      output.push(key);
-      flattenText(item, output);
-    });
-    return output;
-  }
-  output.push(String(value));
-  return output;
-}
-
-function normalizeSearchText(value) {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[’'"]/g, '')
-    .replace(/[–—-]/g, ' ')
-    .replace(/[^\p{L}\p{N}.+]+/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function buildProductFilterText(product) {
-  return normalizeSearchText([
-    product?.name,
-    product?.category,
-    product?.brand,
-    product?.description,
-    ...toArray(product?.colors),
-    ...toArray(product?.storage),
-    ...toArray(product?.features),
-    ...flattenText(product?.specs),
-  ].filter(Boolean).join(' '));
-}
-
-function optionMatchesProduct(product, option) {
-  const productText = buildProductFilterText(product);
-  const optionText = normalizeSearchText(option);
-  if (!optionText) return true;
-  if (productText.includes(optionText)) return true;
-
-  const tokens = optionText
-    .split(' ')
-    .map((token) => token.trim())
-    .filter((token) => token.length > 1 && !['до', 'і', 'та', 'з', 'без', 'гб', 'мп'].includes(token));
-
-  return tokens.length ? tokens.every((token) => productText.includes(token)) : false;
-}
-
-function productMatchesAvailability(product, value) {
-  const normalized = normalizeFilterValue(value);
-  const text = buildProductFilterText(product);
-  if (normalized === 'in_stock') return product.inStock;
-  if (normalized === 'out_of_stock') return !product.inStock;
-  if (normalized === 'expected') return text.includes('очікується') || text.includes('expected');
-  if (normalized === 'preorder') return text.includes('під замовлення') || text.includes('preorder');
-  return optionMatchesProduct(product, value);
-}
-
-function normalizeForFilters(product) {
-  const specs = product?.specs && typeof product.specs === 'object' ? product.specs : {};
-  const compatibilityRaw = getSpecsValue(specs, ['compatibility', 'compatible_with', 'phone_models']);
-  const compatibility = Array.isArray(compatibilityRaw)
-    ? compatibilityRaw
-    : String(compatibilityRaw || '')
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean);
-
-  const yearValue = getSpecsValue(specs, ['year', 'release_year', 'model_year']);
-  const year = yearValue == null ? [] : [String(yearValue)];
-
-  return {
-    brand: uniqueStrings([product?.brand]),
-    model: uniqueStrings([getSpecsValue(specs, ['model'])]),
-    storage: uniqueStrings([...toArray(product?.storage), getSpecsValue(specs, ['storage', 'memory', 'rom', 'internal_memory'])]),
-    ram: uniqueStrings([getSpecsValue(specs, ['ram', 'memory_ram', 'operational_memory'])]),
-    processor: uniqueStrings([getSpecsValue(specs, ['processor', 'cpu', 'chipset'])]),
-    screen: uniqueStrings([getSpecsValue(specs, ['screen', 'display', 'display_size', 'screen_diagonal'])]),
-    displayType: uniqueStrings([getSpecsValue(specs, ['display_type', 'matrix_type', 'screen_type'])]),
-    resolution: uniqueStrings([getSpecsValue(specs, ['resolution', 'screen_resolution'])]),
-    refreshRate: uniqueStrings([getSpecsValue(specs, ['refresh_rate', 'hz'])]),
-    camera: uniqueStrings([getSpecsValue(specs, ['camera', 'main_camera'])]),
-    battery: uniqueStrings([getSpecsValue(specs, ['battery', 'battery_capacity'])]),
-    fastCharging: parseBooleanLike(getSpecsValue(specs, ['fast_charging', 'quick_charge'])),
-    nfc: parseBooleanLike(getSpecsValue(specs, ['nfc'])),
-    fiveG: parseBooleanLike(getSpecsValue(specs, ['fiveg', '5g', 'network_5g'])),
-    os: uniqueStrings([getSpecsValue(specs, ['os', 'operating_system'])]),
-    year: uniqueStrings(year),
-    color: uniqueStrings([...toArray(product?.colors), getSpecsValue(specs, ['color', 'colour'])]),
-    type: uniqueStrings([getSpecsValue(specs, ['type', 'product_type'])]),
-    compatibility: uniqueStrings(compatibility),
-    power: uniqueStrings([getSpecsValue(specs, ['power', 'wattage', 'charging_power'])]),
-    connection: uniqueStrings([getSpecsValue(specs, ['connection', 'connector', 'port'])]),
-  };
-}
-
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
@@ -710,7 +583,7 @@ export default function Shop({ isHomeCatalog = false }) {
               step={priceStep}
               value={uiPriceRange}
               onValueChange={(values) => updateRange(values[0], values[1])}
-              onValueCommit={(values) => commitRange(values[0], values[1])}
+              onValueCommitted={(values) => commitRange(values[0], values[1])}
             />
 
             <div className="grid grid-cols-2 gap-2">
@@ -906,7 +779,7 @@ export default function Shop({ isHomeCatalog = false }) {
           step={priceStep}
           value={uiPriceRange}
           onValueChange={(values) => updateRange(values[0], values[1])}
-          onValueCommit={(values) => commitRange(values[0], values[1])}
+          onValueCommitted={(values) => commitRange(values[0], values[1])}
         />
 
         <div className="grid grid-cols-2 gap-2">

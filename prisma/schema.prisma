@@ -116,6 +116,7 @@ model Order {
   @@index([payment_status], map: "idx_orders_payment_status")
   @@index([refund_status], map: "idx_orders_refund_status")
   @@index([status], map: "idx_orders_status")
+  @@index([telegram_message_id], map: "idx_orders_telegram_message_id")
   @@index([user_id], map: "idx_orders_user_id")
   @@map("orders")
 }
@@ -184,7 +185,7 @@ model PendingPayment {
   delivery_method    String?
   delivery_method_key String?
   shipping_data      Json?
-  items_data         Json
+  items_data         Json      @default("[]")
   promo_code         String?
   subtotal_amount    Decimal   @default(0) @db.Decimal(12, 2)
   discount_amount    Decimal   @default(0) @db.Decimal(12, 2)
@@ -299,6 +300,16 @@ model Favorite {
 }
 
 
+/// Налаштування сайту (key-value): головна сторінка, BAS OData тощо.
+model SiteSetting {
+  key        String   @id
+  value      Json     @default("{}")
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("site_settings")
+}
+
 model ProductReview {
   id          BigInt   @id @default(autoincrement())
   product_id  BigInt
@@ -307,7 +318,7 @@ model ProductReview {
   body        String
   status      String   @default("pending")
   created_at  DateTime @default(now()) @db.Timestamptz(6)
-  product     Product  @relation(fields: [product_id], references: [id], onDelete: Cascade)
+  product     Product  @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([product_id, status, created_at], map: "idx_product_reviews_product_status")
   @@map("product_reviews")

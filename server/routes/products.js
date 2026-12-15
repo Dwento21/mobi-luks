@@ -1,6 +1,7 @@
 /**
  * Каталог: список товарів із фільтрами, категорії, фасети, картка товару, підсумок для головної.
  */
+import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import { getCategoryAliasCandidates, normalizeCategoryCollection } from '../../lib/category.js';
 import { annotateProducts, loadVariantGroups, productVariants } from '../variant-groups.js';
@@ -281,7 +282,7 @@ export function createProductsRouter({ ensurePhysicalStoresSeeded, prisma }) {
       }));
     } catch (error) {
       console.error('[server] products error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch products' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch products') });
     }
   });
 
@@ -308,7 +309,7 @@ export function createProductsRouter({ ensurePhysicalStoresSeeded, prisma }) {
       });
     } catch (error) {
       console.error('[server] product categories error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch product categories' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch product categories') });
     }
   });
 
@@ -365,7 +366,7 @@ export function createProductsRouter({ ensurePhysicalStoresSeeded, prisma }) {
       });
     } catch (error) {
       console.error('[server] product facets error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch facets' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch facets') });
     }
   });
 
@@ -406,7 +407,7 @@ export function createProductsRouter({ ensurePhysicalStoresSeeded, prisma }) {
       }));
     } catch (error) {
       console.error('[server] home summary error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch home summary' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch home summary') });
     }
   });
 
@@ -446,7 +447,7 @@ export function createProductsRouter({ ensurePhysicalStoresSeeded, prisma }) {
       return res.json(jsonSafe({ product, storeStock, variants }));
     } catch (error) {
       console.error('[server] product error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch product' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch product') });
     }
   });
 

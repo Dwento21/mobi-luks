@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BarChart3, Loader2, TrendingUp, Wallet, ShoppingCart } from 'lucide-react';
+import { Loader2, TrendingUp, Wallet, ShoppingCart } from 'lucide-react';
 import {
   ResponsiveContainer,
   BarChart,

@@ -1,17 +1,16 @@
 /**
  * Оплата LiqPay: створення платіжної сесії.
  */
+import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import { PAYMENT_STATUS, REFUND_STATUS } from '../payment-provider.js';
 import {
-  frontendUrl,
-  allowedOrigins,
   PAYMENT_STATE_PENDING,
   ONLINE_PAYMENT_PROVIDER,
 } from '../lib/config.js';
 import { isOnlinePaymentMethod } from '../lib/order-status.js';
 import { paymentSessionRateLimiter } from '../lib/rate-limit.js';
-import { buildLiqPaySignature, resolvePayTypes, buildLiqPayCheckoutResponse } from '../lib/liqpay.js';
+import { buildLiqPayCheckoutResponse } from '../lib/liqpay.js';
 import { buildIdempotentOrderNumber, buildPaymentRequestHash } from '../lib/order-helpers.js';
 
 export function createPaymentsRouter({ buildOrderDraftFromPayload, optionalAuth, prisma, recordPaymentLog }) {
@@ -126,59 +125,9 @@ export function createPaymentsRouter({ buildOrderDraftFromPayload, optionalAuth,
         draft,
         requestBody: req.body || {},
       }));
-
-      const { paymentMethod, description, successUrl } = req.body || {};
-      let resultUrl = `${frontendUrl}/order-success?orderId=${encodeURIComponent(draft.orderNumber)}&source=liqpay`;
-
-      if (String(successUrl || '').trim()) {
-        try {
-          const normalizedResultUrl = new URL(String(successUrl).trim(), frontendUrl);
-          if (!allowedOrigins.has(normalizedResultUrl.origin)) {
-            return res.status(400).json({ error: 'Некоректний домен повернення після онлайн-оплати' });
-          }
-          if (!normalizedResultUrl.searchParams.get('orderId')) {
-            normalizedResultUrl.searchParams.set('orderId', draft.orderNumber);
-          }
-          if (!normalizedResultUrl.searchParams.get('source')) {
-            normalizedResultUrl.searchParams.set('source', 'liqpay');
-          }
-          resultUrl = normalizedResultUrl.toString();
-        } catch {
-          return res.status(400).json({ error: 'Некоректний successUrl для онлайн-оплати' });
-        }
-      }
-
-      const payload = {
-        public_key: publicKey,
-        version: '3',
-        action: 'pay',
-        amount: String(draft.total),
-        currency: 'UAH',
-        description: description || `Оплата замовлення ${draft.orderNumber}`,
-        order_id: draft.orderNumber,
-        result_url: resultUrl,
-        server_url: process.env.LIQPAY_SERVER_URL || undefined,
-        paytypes: resolvePayTypes(paymentMethod || draft.paymentMethodKey),
-        sandbox: process.env.LIQPAY_SANDBOX === 'true' ? '1' : undefined,
-        language: 'uk',
-      };
-
-      const normalizedPayload = Object.fromEntries(
-        Object.entries(payload).filter(([, value]) => value !== undefined && value !== null && value !== ''),
-      );
-
-      const data = Buffer.from(JSON.stringify(normalizedPayload)).toString('base64');
-      const signature = buildLiqPaySignature(privateKey, data);
-
-      return res.json({
-        checkoutUrl: 'https://www.liqpay.ua/api/3/checkout',
-        data,
-        signature,
-        orderNumber: draft.orderNumber,
-      });
     } catch (error) {
       console.error('[server] create liqpay session error:', error);
-      return res.status(error?.statusCode || 500).json({ error: error?.message || 'Failed to create payment session' });
+      return res.status(error?.statusCode || 500).json({ error: publicErrorMessage(error, 'Failed to create payment session') });
     }
   });
 

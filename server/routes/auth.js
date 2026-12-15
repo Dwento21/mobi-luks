@@ -1,6 +1,7 @@
 /**
  * Реєстрація, вхід, відновлення пароля, профіль користувача.
  */
+import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import crypto from 'node:crypto';
 import { frontendUrl, jwtSecret, resetTokenTtlMinutes, emailRegex, debugPasswordResetEnabled } from '../lib/config.js';
@@ -153,7 +154,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
       return res.json(toAuthPayload(user));
     } catch (error) {
       console.error('[server] register error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to register user' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to register user') });
     }
   });
 
@@ -195,7 +196,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
       );
     } catch (error) {
       console.error('[server] login error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to sign in' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to sign in') });
     }
   });
 
@@ -255,7 +256,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
       });
     } catch (error) {
       console.error('[server] forgot-password error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to request password reset' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to request password reset') });
     }
   });
 
@@ -279,7 +280,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
       return res.json({ valid: true });
     } catch (error) {
       console.error('[server] reset-password validate error:', error);
-      return res.status(500).json({ valid: false, error: error?.message || 'Failed to validate reset token' });
+      return res.status(500).json({ valid: false, error: publicErrorMessage(error, 'Failed to validate reset token') });
     }
   });
 
@@ -321,7 +322,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
       return res.json({ ok: true, message: 'Password updated successfully' });
     } catch (error) {
       console.error('[server] reset-password error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to reset password' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to reset password') });
     }
   });
 
@@ -408,7 +409,7 @@ export function createAuthRouter({ prisma, requireAuth }) {
       return res.json(jsonSafe({ ...toAuthPayload(updated) }));
     } catch (error) {
       console.error('[server] update profile error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to update profile' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to update profile') });
     }
   });
 

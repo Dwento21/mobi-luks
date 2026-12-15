@@ -1,6 +1,7 @@
 /**
  * Замовлення користувача: створення, історія, статус, скасування.
  */
+import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import { PAYMENT_PROVIDER, PAYMENT_STATUS, REFUND_STATUS } from '../payment-provider.js';
 import { ORDER_STATUS_PENDING, ORDER_STATUS_CANCELLED, PAYMENT_STATE_PENDING } from '../lib/config.js';
@@ -74,7 +75,7 @@ export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraft
       return res.json(buildOrderCreateResponse(createdOrder, draft));
     } catch (error) {
       console.error('[server] create order error:', error);
-      return res.status(error?.statusCode || 500).json({ error: error?.message || 'Failed to create order' });
+      return res.status(error?.statusCode || 500).json({ error: publicErrorMessage(error, 'Failed to create order') });
     }
   });
 
@@ -106,7 +107,7 @@ export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraft
       return res.json(jsonSafe({ orders: normalizedOrders }));
     } catch (error) {
       console.error('[server] my orders error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch orders' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch orders') });
     }
   });
 
@@ -176,7 +177,7 @@ export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraft
       }));
     } catch (error) {
       console.error('[server] public order status error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch order status' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch order status') });
     }
   });
 
@@ -226,7 +227,7 @@ export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraft
       }));
     } catch (error) {
       console.error('[server] cancel my order error:', error);
-      return res.status(error?.statusCode || 500).json({ error: error?.message || 'Failed to cancel order' });
+      return res.status(error?.statusCode || 500).json({ error: publicErrorMessage(error, 'Failed to cancel order') });
     }
   });
 

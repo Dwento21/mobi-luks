@@ -30,7 +30,7 @@ import {
   buildIdempotentOrderNumber,
   serializeShippingData,
 } from './order-helpers.js';
-import { decrementProductStockForItem } from './order-stock.js';
+import { decrementProductStockForItem, decrementStoreInventory } from './order-stock.js';
 
 export function createOrderService({ prisma, resolvePromoConfig }) {
   async function resolveUniqueOrderNumber() {
@@ -246,6 +246,16 @@ export function createOrderService({ prisma, resolvePromoConfig }) {
       }
     }
 
+    if (normalizedDeliveryMethod === 'pickup' && shippingData.storeId) {
+      // магазин самовивозу перевіряємо на сервері: назву й адресу беремо з БД, а не з клієнта
+      const pickupStore = await tx.store.findFirst({ where: { id: shippingData.storeId, is_active: true } });
+      if (!pickupStore) throw createHttpError('Store not found', 404);
+      shippingData.city = pickupStore.name;
+      shippingData.branch = pickupStore.address;
+    } else {
+      shippingData.storeId = '';
+    }
+
     if (normalizedDeliveryMethod === 'pickup' && (!shippingData.city || !shippingData.branch)) {
       throw createHttpError('Pickup requires store selection');
     }
@@ -298,6 +308,9 @@ export function createOrderService({ prisma, resolvePromoConfig }) {
     if (decrementStock) {
       for (const item of draft.itemsData) {
         await decrementProductStockForItem(tx, item);
+      }
+      if (draft.shippingData?.storeId) {
+        await decrementStoreInventory(tx, draft.shippingData.storeId, draft.itemsData);
       }
     }
 

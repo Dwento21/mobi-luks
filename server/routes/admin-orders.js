@@ -1,6 +1,7 @@
 /**
  * Адмінка: перегляд замовлень, зміна статусів, оплата, скасування й повернення коштів.
  */
+import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import { PAYMENT_PROVIDER, PAYMENT_STATUS, REFUND_STATUS } from '../payment-provider.js';
 import { ensureOrderArchiveUpToDate } from '../order-archive.js';
@@ -101,7 +102,7 @@ export function createAdminOrdersRouter({ applyOrderCancellationFlow, notifyPick
       }));
     } catch (error) {
       console.error('[server] admin orders error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch admin orders' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch admin orders') });
     }
   });
 
@@ -167,7 +168,7 @@ export function createAdminOrdersRouter({ applyOrderCancellationFlow, notifyPick
       }));
     } catch (error) {
       console.error('[server] mark delivered error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to update order status' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to update order status') });
     }
   });
 
@@ -241,7 +242,7 @@ export function createAdminOrdersRouter({ applyOrderCancellationFlow, notifyPick
       }));
     } catch (error) {
       console.error('[server] mark paid error:', error);
-      return res.status(error?.statusCode || 500).json({ error: error?.message || 'Failed to mark order as paid' });
+      return res.status(error?.statusCode || 500).json({ error: publicErrorMessage(error, 'Failed to mark order as paid') });
     }
   });
 
@@ -283,7 +284,7 @@ export function createAdminOrdersRouter({ applyOrderCancellationFlow, notifyPick
       }));
     } catch (error) {
       console.error('[server] cancel order error:', error);
-      return res.status(error?.statusCode || 500).json({ error: error?.message || 'Failed to cancel order' });
+      return res.status(error?.statusCode || 500).json({ error: publicErrorMessage(error, 'Failed to cancel order') });
     }
   });
 
@@ -336,7 +337,7 @@ export function createAdminOrdersRouter({ applyOrderCancellationFlow, notifyPick
       }));
     } catch (error) {
       console.error('[server] refund order error:', error);
-      return res.status(error?.statusCode || 500).json({ error: error?.message || 'Failed to refund order' });
+      return res.status(error?.statusCode || 500).json({ error: publicErrorMessage(error, 'Failed to refund order') });
     }
   });
 

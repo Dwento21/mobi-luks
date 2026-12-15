@@ -240,44 +240,6 @@
       filter: blur(0.4px);
     }
   }
-
-  /* Brand palette: white + orange dominant, with a little blue support */
-  .bg-blue-600 {
-    background-color: #ff5722 !important;
-  }
-  .bg-blue-700 {
-    background-color: #f4511e !important;
-  }
-  .hover\:bg-blue-700:hover {
-    background-color: #f4511e !important;
-  }
-  .hover\:bg-blue-600:hover {
-    background-color: #ff5722 !important;
-  }
-  .text-blue-600 {
-    color: #f4511e !important;
-  }
-  .hover\:text-blue-700:hover {
-    color: #c2410c !important;
-  }
-  .border-blue-600 {
-    border-color: #ff5722 !important;
-  }
-  .hover\:border-blue-200:hover {
-    border-color: #fdba74 !important;
-  }
-  .bg-blue-50 {
-    background-color: #fff7ed !important;
-  }
-  .bg-blue-100 {
-    background-color: #ffedd5 !important;
-  }
-  .bg-blue-50\/30 {
-    background-color: rgb(255 237 213 / 0.55) !important;
-  }
-  .text-blue-100 {
-    color: #dbeafe !important;
-  }
 }
 
 /* Зручність на телефоні: мінімальна зона дотику ~40–44px для дрібних елементів */

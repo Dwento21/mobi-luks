@@ -76,7 +76,7 @@ export function createCommerceMlRouter({ prisma, logger = console }) {
 
   function resolveFile(type, filename) {
     const name = path.basename(String(filename || ''));
-    if (!name || !/^[\w.\-]+$/.test(name)) return null;
+    if (!name || !/^[\w.-]+$/.test(name)) return null;
     return path.join(exchangeDir(type), name);
   }
 

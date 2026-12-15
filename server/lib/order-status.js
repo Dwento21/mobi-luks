@@ -111,11 +111,6 @@ function isPickupOrder(orderLike) {
   return normalizeDeliveryMethodKey(orderLike?.delivery_method) === 'pickup';
 }
 
-function isCompletedOrderStatus(status) {
-  const normalized = normalizeOrderStatusValue(status);
-  return normalized === ORDER_STATUS_DELIVERED || normalized === ORDER_STATUS_PICKUP_COMPLETED;
-}
-
 function isTerminalOrderStatus(status) {
   const normalized = normalizeOrderStatusValue(status);
   return normalized === ORDER_STATUS_DELIVERED

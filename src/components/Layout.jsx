@@ -236,7 +236,7 @@ export default function Layout() {
         <div className="container mx-auto px-4 sm:px-6 md:px-7 xl:px-9 min-h-14 sm:min-h-16 py-2 sm:py-0 flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-2 sm:gap-4">
           <div className="flex items-center gap-4 md:hidden shrink-0">
             <Sheet>
-              <SheetTrigger render={<Button variant="ghost" size="icon" className="-ml-2" />}>
+              <SheetTrigger render={<Button variant="ghost" size="icon" className="-ml-2 size-11" aria-label="Відкрити меню" />}>
                 <Menu className="w-5 h-5" />
               </SheetTrigger>
               <SheetContent side="left" className="w-[300px] sm:w-[400px]">
@@ -447,14 +447,14 @@ export default function Layout() {
           </form>
 
           <div className="flex items-center gap-1 md:gap-2 shrink-0 ml-auto">
-            <Link to="/cart" className="relative p-2 hover:bg-zinc-100 rounded-lg transition-colors inline-flex items-center justify-center">
+            <Link to="/cart" aria-label={`Кошик, товарів: ${cartCount}`} className="relative min-h-11 min-w-11 p-2 hover:bg-zinc-100 rounded-lg transition-colors inline-flex items-center justify-center">
               <ShoppingCart className="w-5 h-5" />
               <Badge className="absolute top-0 right-0 h-5 min-w-5 px-1 flex items-center justify-center p-0 bg-orange-500 hover:bg-orange-600">
                 {cartCount}
               </Badge>
             </Link>
 
-            <Link to="/compare" className="relative p-2 hover:bg-zinc-100 rounded-lg transition-colors hidden md:inline-flex items-center justify-center">
+            <Link to="/compare" aria-label="Порівняння товарів" className="relative min-h-11 min-w-11 p-2 hover:bg-zinc-100 rounded-lg transition-colors hidden md:inline-flex items-center justify-center">
               <Scale className="w-5 h-5" />
               {compareCount > 0 ? (
                 <Badge className="absolute top-0 right-0 h-5 min-w-5 px-1 flex items-center justify-center p-0 bg-zinc-900 hover:bg-zinc-900">
@@ -464,7 +464,7 @@ export default function Layout() {
             </Link>
 
             <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="relative" />}>
+              <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="relative size-11" aria-label="Акаунт" />}>
                 <User className="w-5 h-5" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">

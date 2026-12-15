@@ -1,6 +1,7 @@
 /**
  * Адмінка: керування товарами та зображеннями.
  */
+import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import { getCategoryAliasCandidates } from '../../lib/category.js';
 import { persistProductImages } from '../product-image-storage.js';
@@ -162,7 +163,7 @@ export function createAdminProductsRouter({ prisma, requireAuth }) {
       }));
     } catch (error) {
       console.error('[server] admin products error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch admin products' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch admin products') });
     }
   });
 
@@ -185,7 +186,7 @@ export function createAdminProductsRouter({ prisma, requireAuth }) {
       return res.status(201).json(jsonSafe({ imageUrl }));
     } catch (error) {
       console.error('[server] upload description image error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to upload description image' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to upload description image') });
     }
   });
 
@@ -251,7 +252,7 @@ export function createAdminProductsRouter({ prisma, requireAuth }) {
       return res.status(201).json(jsonSafe({ product }));
     } catch (error) {
       console.error('[server] create admin product error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to create product' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to create product') });
     }
   });
 
@@ -329,7 +330,7 @@ export function createAdminProductsRouter({ prisma, requireAuth }) {
       return res.json(jsonSafe({ product }));
     } catch (error) {
       console.error('[server] update admin product error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to update product' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to update product') });
     }
   });
 
@@ -362,7 +363,7 @@ export function createAdminProductsRouter({ prisma, requireAuth }) {
       return res.json({ ok: true, deleted: true });
     } catch (error) {
       console.error('[server] delete admin product error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to delete product' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to delete product') });
     }
   });
 

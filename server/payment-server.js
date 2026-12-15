@@ -39,12 +39,15 @@ if (!process.env.DATABASE_URL) {
 
 if (!jwtSecret) {
   console.error('[server] JWT_SECRET is not configured');
+  // у production без секрету сесії не працюють — краще не стартувати, ніж віддавати 500 на кожен вхід
+  if (isProduction) process.exit(1);
 }
 
 const { Pool } = pg;
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
-  ssl: process.env.PG_SSL === 'true' ? { rejectUnauthorized: false } : false,
+  // PG_SSL=true перевіряє сертифікат сервера БД; для самопідписаного — PG_SSL_REJECT_UNAUTHORIZED=false
+  ssl: process.env.PG_SSL === 'true' ? { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED !== 'false' } : false,
 });
 const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
@@ -164,8 +167,10 @@ app.use(createLiqPayWebhookRouter({
 }));
 app.use(createNovaPoshtaRouter());
 
+// Невідомий /api/... -> JSON 404 (а не HTML-сторінка «Cannot GET»)
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
+
 // Єдиний обробник помилок: JSON замість HTML зі stack trace (завеликий або зіпсований JSON тощо)
-// eslint-disable-next-line no-unused-vars
 app.use((error, _req, res, _next) => {
   if (error?.type === 'entity.too.large') return res.status(413).json({ error: 'Запит завеликий' });
   if (error?.type === 'entity.parse.failed') return res.status(400).json({ error: 'Некоректний JSON у запиті' });
@@ -209,7 +214,10 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch((error) => {
+  console.error('[server] Failed to start:', error);
+  process.exit(1);
+});
 
 const shutdown = async () => {
   await prisma.$disconnect();

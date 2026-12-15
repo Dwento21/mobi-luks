@@ -73,7 +73,30 @@ async function decrementProductStockForItem(tx, item) {
   });
 }
 
+// Самовивіз: зменшуємо залишок саме обраного магазину, щоб наступний клієнт не бачив товар,
+// якого там уже немає. Не нижче нуля; повна синхронізація залишків — з 1С.
+async function adjustStoreInventory(tx, storeId, items, direction) {
+  for (const item of items) {
+    const productId = parseProductId(item.productId ?? item.product_id);
+    if (!productId) continue;
+    const quantity = Math.max(1, Math.floor(toNumber(item.quantity, 1)));
+    if (direction < 0) {
+      await tx.$executeRaw`UPDATE store_inventories SET stock_quantity = GREATEST(stock_quantity - ${quantity}, 0), updated_at = NOW() WHERE store_id = ${storeId} AND product_id = ${productId}`;
+    } else {
+      await tx.$executeRaw`UPDATE store_inventories SET stock_quantity = stock_quantity + ${quantity}, updated_at = NOW() WHERE store_id = ${storeId} AND product_id = ${productId}`;
+    }
+  }
+}
+
+async function decrementStoreInventory(tx, storeId, items) {
+  await adjustStoreInventory(tx, storeId, items, -1);
+}
+
 async function restoreProductStockForOrder(tx, orderId) {
+  const order = await tx.order.findUnique({
+    where: { id: orderId },
+    select: { delivery_method: true, shipping_city: true, shipping_branch: true },
+  });
   const orderItems = await tx.orderItem.findMany({
     where: { order_id: orderId },
     select: {
@@ -137,6 +160,14 @@ async function restoreProductStockForOrder(tx, orderId) {
       },
     });
   }
+
+  if (String(order?.delivery_method || '').toLowerCase().includes('pickup') || order?.delivery_method === 'Самовивіз') {
+    const store = await tx.store.findFirst({
+      where: { name: order.shipping_city || '', address: order.shipping_branch || '' },
+      select: { id: true },
+    });
+    if (store) await adjustStoreInventory(tx, store.id, orderItems, 1);
+  }
 }
 
-export { decrementProductStockForItem, restoreProductStockForOrder };
+export { decrementProductStockForItem, decrementStoreInventory, restoreProductStockForOrder };

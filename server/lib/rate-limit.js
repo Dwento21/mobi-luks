@@ -64,6 +64,8 @@ const resetPasswordRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, m
 const contactMessageRateLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, label: 'contact-message' });
 
 // Відгуки клієнтів: на сайті показуємо лише схвалені (status = published); нові потрапляють як pending.
+// довідники Нової пошти: захищає наш API-ключ від вичерпання лімітів
+const novaPoshtaRateLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 60, label: 'novaposhta' });
 const reviewSubmitRateLimit = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, label: 'review-submit' });
 
 export {
@@ -76,4 +78,5 @@ export {
   resetPasswordRateLimiter,
   contactMessageRateLimiter,
   reviewSubmitRateLimit,
+  novaPoshtaRateLimiter,
 };

@@ -1,6 +1,7 @@
 /**
  * Магазини, наявність товарів у магазинах, перевірка самовивозу.
  */
+import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import { knownStoreIds } from '../lib/config.js';
 import { parseProductId, jsonSafe } from '../lib/common.js';
@@ -21,7 +22,7 @@ export function createStoresRouter({ ensurePhysicalStoresSeeded, prisma }) {
       return res.json(jsonSafe({ stores }));
     } catch (error) {
       console.error('[server] stores error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch stores' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch stores') });
     }
   });
 
@@ -69,7 +70,7 @@ export function createStoresRouter({ ensurePhysicalStoresSeeded, prisma }) {
       }));
     } catch (error) {
       console.error('[server] store products error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch store products' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch store products') });
     }
   });
 
@@ -120,7 +121,7 @@ export function createStoresRouter({ ensurePhysicalStoresSeeded, prisma }) {
       });
     } catch (error) {
       console.error('[server] pickup availability error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to check pickup availability' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to check pickup availability') });
     }
   });
 
@@ -173,7 +174,7 @@ export function createStoresRouter({ ensurePhysicalStoresSeeded, prisma }) {
       }));
     } catch (error) {
       console.error('[server] store products error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch store products' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch store products') });
     }
   });
 

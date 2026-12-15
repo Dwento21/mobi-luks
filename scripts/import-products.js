@@ -123,11 +123,6 @@ function normalizeCategory(value) {
   if (normalizedCategory.includes('accessor') || normalizedCategory.includes('аксес')) return 'Аксесуари';
   if (normalizedCategory.includes('headphone') || normalizedCategory.includes('навуш')) return 'Навушники';
   return rawCategory;
-
-  const category = String(value || '').trim().toLowerCase();
-  if (['smartphones', 'смартфони', 'телефони'].includes(category)) return 'smartphones';
-  if (['accessories', 'аксесуари', 'аксессуары'].includes(category)) return 'accessories';
-  return category || 'other';
 }
 
 function slugify(input) {
@@ -138,38 +133,6 @@ function slugify(input) {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 180);
-}
-
-function parseCsvLine(line) {
-  const rawLine = String(line || '').trim();
-  const normalizedLine = rawLine.startsWith('"') && rawLine.endsWith('"') ? rawLine.slice(1, -1) : rawLine;
-  const values = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < normalizedLine.length; i += 1) {
-    const ch = normalizedLine[i];
-    if (ch === '"') {
-      if (inQuotes && normalizedLine[i + 1] === '"') {
-        current += '"';
-        i += 1;
-      } else {
-        inQuotes = !inQuotes;
-      }
-      continue;
-    }
-
-    if (ch === ',' && !inQuotes) {
-      values.push(current.trim());
-      current = '';
-      continue;
-    }
-
-    current += ch;
-  }
-
-  values.push(current.trim());
-  return values;
 }
 
 function inferCategoryFromName(name) {

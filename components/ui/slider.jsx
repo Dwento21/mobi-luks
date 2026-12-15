@@ -41,6 +41,7 @@ function Slider({
           <SliderPrimitive.Thumb
             data-slot="slider-thumb"
             key={index}
+            getAriaLabel={() => (_values.length === 2 ? (index === 0 ? "Мінімум" : "Максимум") : undefined)}
             className="relative block size-5 shrink-0 rounded-full border-2 border-ring bg-white shadow-sm transition-[color,box-shadow,transform] select-none cursor-grab active:cursor-grabbing hover:scale-105 hover:ring-4 hover:ring-ring/30 focus-visible:ring-4 focus-visible:ring-ring/40 focus-visible:outline-hidden active:ring-4 active:ring-ring/40 disabled:pointer-events-none disabled:opacity-50"
           />
         ))}

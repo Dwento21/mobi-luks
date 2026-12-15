@@ -1,8 +1,16 @@
 /**
  * Middleware авторизації: сесія користувача, права адміна, токен інтеграції 1С.
  */
+import crypto from 'node:crypto';
 import { jwtSecret, oneCApiToken } from './config.js';
 import { verifyToken, clearSessionCookies, extractAuthToken, toAuthPayload } from './security.js';
+
+// Порівняння токенів за сталий час (без витоку довжини/позиції збігу через таймінг)
+function safeEqual(a, b) {
+  const left = crypto.createHash('sha256').update(String(a || '')).digest();
+  const right = crypto.createHash('sha256').update(String(b || '')).digest();
+  return crypto.timingSafeEqual(left, right);
+}
 
 function requireOneCApi(req, res, next) {
   if (!oneCApiToken) {
@@ -13,7 +21,7 @@ function requireOneCApi(req, res, next) {
   const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
   const headerToken = String(req.headers['x-1c-token'] || '').trim();
 
-  if (bearerToken !== oneCApiToken && headerToken !== oneCApiToken) {
+  if (!safeEqual(bearerToken, oneCApiToken) && !safeEqual(headerToken, oneCApiToken)) {
     return res.status(401).json({ error: 'Invalid 1C integration token' });
   }
 
@@ -58,9 +66,9 @@ export function createAuthGuards({ prisma }) {
       }
       req.auth = auth;
       return next();
-    } catch (error) {
+    } catch {
       clearSessionCookies(res);
-      return res.status(401).json({ error: error?.message || 'Unauthorized' });
+      return res.status(401).json({ error: 'Unauthorized' });
     }
   }
 

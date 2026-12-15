@@ -1,6 +1,7 @@
 /**
  * Адмінка: налаштування сайту, акції/промокоди, синхронізація з BAS.
  */
+import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import crypto from 'node:crypto';
 import { FREE_NOVA_POSHTA_THRESHOLD } from '../../lib/commerce.js';
@@ -54,7 +55,7 @@ export function createAdminSettingsRouter({ basODataSyncService, getHomePageSett
       });
     } catch (error) {
       console.error('[server] admin settings error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch settings' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch settings') });
     }
   });
 
@@ -84,7 +85,7 @@ export function createAdminSettingsRouter({ basODataSyncService, getHomePageSett
       return res.json({ ok: true, homePage });
     } catch (error) {
       console.error('[server] update home page settings error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to update home page settings' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to update home page settings') });
     }
   });
 
@@ -94,7 +95,7 @@ export function createAdminSettingsRouter({ basODataSyncService, getHomePageSett
       return res.json({ promotions });
     } catch (error) {
       console.error('[server] admin promotions error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch promotions' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch promotions') });
     }
   });
 
@@ -128,7 +129,7 @@ export function createAdminSettingsRouter({ basODataSyncService, getHomePageSett
       return res.status(201).json({ promotions: nextPromotions });
     } catch (error) {
       console.error('[server] create admin promotion error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to create promotion' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to create promotion') });
     }
   });
 
@@ -167,7 +168,7 @@ export function createAdminSettingsRouter({ basODataSyncService, getHomePageSett
       return res.json({ promotions: nextPromotions });
     } catch (error) {
       console.error('[server] update admin promotion error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to update promotion' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to update promotion') });
     }
   });
 
@@ -185,7 +186,7 @@ export function createAdminSettingsRouter({ basODataSyncService, getHomePageSett
       return res.json({ ok: true, promotions: savedPromotions });
     } catch (error) {
       console.error('[server] delete admin promotion error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to delete promotion' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to delete promotion') });
     }
   });
 

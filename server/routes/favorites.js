@@ -1,6 +1,7 @@
 /**
  * Обране користувача.
  */
+import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import { parseProductId, jsonSafe } from '../lib/common.js';
 import { requireCsrf } from '../lib/security.js';
@@ -20,7 +21,7 @@ export function createFavoritesRouter({ prisma, requireAuth }) {
       return res.json(jsonSafe({ favorites: filtered }));
     } catch (error) {
       console.error('[server] favorites list error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch favorites' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch favorites') });
     }
   });
 
@@ -55,7 +56,7 @@ export function createFavoritesRouter({ prisma, requireAuth }) {
       return res.status(201).json(jsonSafe({ favorite }));
     } catch (error) {
       console.error('[server] favorite add error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to add favorite' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to add favorite') });
     }
   });
 
@@ -74,7 +75,7 @@ export function createFavoritesRouter({ prisma, requireAuth }) {
       return res.json({ ok: true, deleted: result.count });
     } catch (error) {
       console.error('[server] favorite remove error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to remove favorite' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to remove favorite') });
     }
   });
 

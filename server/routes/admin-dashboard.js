@@ -1,6 +1,7 @@
 /**
  * Адмінка: дашборд, аналітика, список клієнтів.
  */
+import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import { roundCurrency } from '../../lib/utils.js';
 import { normalizeOrderStatusValue } from '../lib/order-status.js';
@@ -34,7 +35,7 @@ export function createAdminDashboardRouter({ prisma, requireAuth }) {
       return res.json(jsonSafe({ products, orders }));
     } catch (error) {
       console.error('[server] admin dashboard error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch dashboard data' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch dashboard data') });
     }
   });
 
@@ -135,7 +136,7 @@ export function createAdminDashboardRouter({ prisma, requireAuth }) {
       }));
     } catch (error) {
       console.error('[server] admin analytics error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch analytics data' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch analytics data') });
     }
   });
 
@@ -196,7 +197,7 @@ export function createAdminDashboardRouter({ prisma, requireAuth }) {
       return res.json(jsonSafe({ customers }));
     } catch (error) {
       console.error('[server] admin customers error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch customers' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch customers') });
     }
   });
 

@@ -1,6 +1,7 @@
 /**
  * Публічні налаштування сайту, промокоди, форма зворотного зв'язку.
  */
+import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import { normalizeEmail, isLikelyEmail } from '../lib/common.js';
 import { contactMessageRateLimiter } from '../lib/rate-limit.js';
@@ -23,7 +24,7 @@ export function createSiteRouter({ getHomePageSettings, prisma, resolvePromoConf
     });
     } catch (error) {
       console.error('[server] validate promotion error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to validate promotion' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to validate promotion') });
     }
   });
 
@@ -33,7 +34,7 @@ export function createSiteRouter({ getHomePageSettings, prisma, resolvePromoConf
       return res.json({ homePage });
     } catch (error) {
       console.error('[server] public site settings error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch site settings' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch site settings') });
     }
   });
 
@@ -61,7 +62,7 @@ export function createSiteRouter({ getHomePageSettings, prisma, resolvePromoConf
       return res.json({ ok: true });
     } catch (error) {
       console.error('[server] contact error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to create contact message' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to create contact message') });
     }
   });
 

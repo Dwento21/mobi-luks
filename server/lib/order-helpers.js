@@ -91,6 +91,7 @@ function serializeShippingData(shipping) {
     street: String(shipping?.street || '').trim(),
     house: String(shipping?.house || '').trim(),
     apt: String(shipping?.apt || '').trim(),
+    storeId: String(shipping?.storeId || '').trim().slice(0, 64),
   };
 }
 

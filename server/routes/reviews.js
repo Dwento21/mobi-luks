@@ -1,6 +1,7 @@
 /**
  * Відгуки про товари та їх модерація в адмінці.
  */
+import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import { parseProductId, jsonSafe } from '../lib/common.js';
 import { requireCsrf } from '../lib/security.js';
@@ -35,7 +36,7 @@ export function createReviewsRouter({ prisma, requireAuth }) {
       }));
     } catch (error) {
       console.error('[server] reviews list error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch reviews' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch reviews') });
     }
   });
 
@@ -58,7 +59,7 @@ export function createReviewsRouter({ prisma, requireAuth }) {
       return res.status(201).json({ ok: true, message: 'Дякуємо! Відгук зʼявиться на сайті після перевірки.' });
     } catch (error) {
       console.error('[server] review create error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to save review' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to save review') });
     }
   });
 
@@ -98,7 +99,7 @@ export function createReviewsRouter({ prisma, requireAuth }) {
       }));
     } catch (error) {
       console.error('[server] admin reviews list error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to fetch reviews' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to fetch reviews') });
     }
   });
 
@@ -117,7 +118,7 @@ export function createReviewsRouter({ prisma, requireAuth }) {
       return res.json(jsonSafe({ review }));
     } catch (error) {
       console.error('[server] admin review update error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to update review' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to update review') });
     }
   });
 
@@ -134,7 +135,7 @@ export function createReviewsRouter({ prisma, requireAuth }) {
       return res.json({ ok: true });
     } catch (error) {
       console.error('[server] admin review delete error:', error);
-      return res.status(500).json({ error: error?.message || 'Failed to delete review' });
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to delete review') });
     }
   });
 

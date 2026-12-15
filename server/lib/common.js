@@ -97,6 +97,12 @@ function createHttpError(message, statusCode = 400) {
   return error;
 }
 
+// Текст помилки для клієнта: повідомлення віддаємо лише для навмисних HTTP-помилок (createHttpError),
+// а внутрішні (Prisma, мережа, баг у коді) ховаємо за нейтральним текстом і лишаємо тільки в логах сервера.
+function publicErrorMessage(error, fallback) {
+  return error?.statusCode ? error.message : fallback;
+}
+
 export {
   toNumber,
   normalizeEmail,
@@ -112,4 +118,5 @@ export {
   parseSpecs,
   jsonSafe,
   createHttpError,
+  publicErrorMessage,
 };
