@@ -730,7 +730,7 @@ export default function AdminProducts() {
           <h1 className="text-2xl font-bold text-zinc-900">Каталог товару</h1>
           <p className="text-zinc-500">Редагування фото, назви, категорії, ціни, кількості та інших параметрів товару.</p>
         </div>
-        <Button className="gap-2 bg-blue-600 text-white hover:bg-blue-700" onClick={openCreateDialog}>
+        <Button className="gap-2 bg-orange-600 text-white hover:bg-orange-700" onClick={openCreateDialog}>
           <Plus className="h-4 w-4" /> Додати товар
         </Button>
       </div>
@@ -834,7 +834,7 @@ export default function AdminProducts() {
                         onClick={() => toggleStoragePreset(preset)}
                         className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                           selected
-                            ? 'border-blue-600 bg-blue-50 text-blue-700'
+                            ? 'border-orange-500 bg-orange-50 text-orange-700'
                             : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300'
                         }`}
                       >
@@ -1038,7 +1038,7 @@ export default function AdminProducts() {
             ) : null}
 
             <div className="flex gap-3">
-              <Button type="submit" disabled={isSaving} className="bg-blue-600 text-white hover:bg-blue-700">
+              <Button type="submit" disabled={isSaving} className="bg-orange-600 text-white hover:bg-orange-700">
                 {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : editingProductId ? 'Зберегти зміни' : 'Створити товар'}
               </Button>
               <Button type="button" variant="outline" onClick={closeFormDialog}>
@@ -1120,7 +1120,7 @@ export default function AdminProducts() {
 
         {isLoading ? (
           <div className="flex items-center justify-center py-16">
-            <Loader2 className="h-7 w-7 animate-spin text-blue-600" />
+            <Loader2 className="h-7 w-7 animate-spin text-orange-600" />
           </div>
         ) : error ? (
           <div className="py-12 text-center">

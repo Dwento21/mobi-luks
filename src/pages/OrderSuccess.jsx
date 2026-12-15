@@ -175,7 +175,7 @@ export default function OrderSuccess() {
 
         <div className="bg-zinc-50 rounded-2xl p-6 border border-zinc-100 mb-8 text-left">
           <div className="flex items-center gap-3 mb-4 text-zinc-900 font-medium">
-            <Package className="w-5 h-5 text-blue-600" />
+            <Package className="w-5 h-5 text-orange-600" />
             Деталі замовлення
           </div>
           <div className="space-y-3 text-sm">
@@ -200,7 +200,7 @@ export default function OrderSuccess() {
 
         <div className="space-y-3">
           <Link to="/account/orders">
-            <Button className="w-full h-12 rounded-xl bg-blue-600 hover:bg-blue-700 text-white gap-2">
+            <Button className="w-full h-12 rounded-xl bg-orange-500 hover:bg-orange-600 text-white gap-2">
               Відстежити замовлення <ArrowRight className="w-4 h-4" />
             </Button>
           </Link>

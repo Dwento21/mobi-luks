@@ -20,6 +20,17 @@ export default defineConfig(({ mode }) => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          // React і роутер змінюються рідко — окремий чанк краще кешується між деплоями
+          manualChunks(id) {
+            if (/node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom)[\\/]/.test(id)) return 'react-vendor';
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
       // robots.txt і sitemap.xml генерує API (товари беруться з бази)
       proxy: {

@@ -188,7 +188,7 @@ function getNextStatusButtonMeta(order, deliveryMeta) {
     return {
       hidden: false,
       label: 'Передати в підготовку',
-      className: 'bg-blue-600 hover:bg-blue-700 text-white',
+      className: 'bg-orange-500 hover:bg-orange-600 text-white',
     };
   }
 
@@ -207,7 +207,7 @@ function getNextStatusButtonMeta(order, deliveryMeta) {
   return {
     hidden: false,
     label: 'Позначити як в обробці',
-    className: 'bg-blue-600 hover:bg-blue-700 text-white',
+    className: 'bg-orange-500 hover:bg-orange-600 text-white',
   };
 }
 

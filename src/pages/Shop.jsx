@@ -1212,8 +1212,8 @@ export default function Shop({ isHomeCatalog = false }) {
                               }}
                               className={`hidden sm:flex w-8 h-8 rounded-full border items-center justify-center ${
                                 isInCompare(product.id)
-                                  ? 'text-blue-600 border-blue-200 bg-blue-50'
-                                  : 'text-zinc-500 border-zinc-200 hover:text-blue-600'
+                                  ? 'text-orange-600 border-orange-200 bg-orange-50'
+                                  : 'text-zinc-500 border-zinc-200 hover:text-orange-600'
                               }`}
                               title={isInCompare(product.id) ? 'Прибрати з порівняння' : 'Додати до порівняння'}
                             >
@@ -1244,7 +1244,7 @@ export default function Shop({ isHomeCatalog = false }) {
                         <Link
                           to={`/product/${product.slug || product.id}`}
                           title={product.name}
-                          className="block min-h-[2.75rem] font-medium leading-snug text-zinc-900 line-clamp-2 hover:text-blue-600"
+                          className="block min-h-[2.75rem] font-medium leading-snug text-zinc-900 line-clamp-2 hover:text-orange-600"
                         >
                           {product.modelName || product.name}
                         </Link>
@@ -1294,14 +1294,14 @@ export default function Shop({ isHomeCatalog = false }) {
                     <Button
                       type="button"
                       variant="ghost"
-                      className="h-14 gap-3 rounded-xl px-6 text-base font-semibold text-blue-700 hover:bg-blue-50 hover:text-blue-800"
+                      className="h-14 gap-3 rounded-xl px-6 text-base font-semibold text-orange-700 hover:bg-orange-50 hover:text-orange-800"
                       onClick={() => {
                         setAppendPage(true);
                         setPage((currentPage) => Math.min(totalPages, currentPage + 1));
                       }}
                       disabled={isLoadingMore}
                     >
-                      <span className={`flex h-10 w-10 items-center justify-center rounded-full border-4 border-blue-600 ${isLoadingMore ? 'animate-spin' : ''}`}>
+                      <span className={`flex h-10 w-10 items-center justify-center rounded-full border-4 border-orange-500 ${isLoadingMore ? 'animate-spin' : ''}`}>
                         <ChevronRight className="h-5 w-5 rotate-90" />
                       </span>
                       {isLoadingMore ? 'Завантажуємо...' : 'Показати ще'}

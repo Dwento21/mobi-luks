@@ -551,7 +551,7 @@ export default function AdminSettings() {
 
         <section className="bg-white rounded-2xl border border-zinc-200 shadow-sm p-6 xl:col-span-1">
           <div className="flex items-center gap-2 text-zinc-900 font-semibold mb-4">
-            <SlidersHorizontal className="w-5 h-5 text-blue-600" />
+            <SlidersHorizontal className="w-5 h-5 text-orange-600" />
             Адмін-профіль
           </div>
           <div className="space-y-3 text-sm">

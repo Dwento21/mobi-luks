@@ -34,7 +34,7 @@ export default function PaginationControls({
             {showGap ? <span className="px-1 text-zinc-400">…</span> : null}
             <Button
               variant={visiblePage === page ? 'default' : 'outline'}
-              className={visiblePage === page ? 'bg-blue-600 hover:bg-blue-700 text-white' : ''}
+              className={visiblePage === page ? 'bg-orange-500 hover:bg-orange-600 text-white' : ''}
               disabled={isDisabled}
               onClick={() => onPageChange(visiblePage)}
             >

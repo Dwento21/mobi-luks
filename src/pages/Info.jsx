@@ -273,7 +273,7 @@ function ContactsPage() {
 
             <article className="bg-white border border-zinc-200 rounded-xl p-4">
               <h2 className="font-semibold text-zinc-900 mb-1 flex items-center gap-2">
-                <Mail className="w-4 h-4 text-violet-600" /> Email
+                <Mail className="w-4 h-4 text-orange-600" /> Email
               </h2>
               <p className="text-sm text-zinc-600">vitaljschik@gmail.com</p>
               

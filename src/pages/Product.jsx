@@ -648,7 +648,7 @@ export default function Product() {
   if (isLoading) {
     return (
       <div className="min-h-[60vh] flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+        <Loader2 className="w-8 h-8 animate-spin text-orange-600" />
       </div>
     );
   }
@@ -857,7 +857,7 @@ export default function Product() {
               <Button
                 type="button"
                 variant="outline"
-                className={`h-12 px-3.5 rounded-xl border-zinc-200 ${isInCompare(product.id, selectedVariantSku || '') ? 'text-blue-600 border-blue-300 bg-blue-50' : ''}`}
+                className={`h-12 px-3.5 rounded-xl border-zinc-200 ${isInCompare(product.id, selectedVariantSku || '') ? 'text-orange-600 border-orange-300 bg-orange-50' : ''}`}
                 aria-label="Порівняти"
                 onClick={() => {
                   const result = toggleCompare(selectedVariantProduct);

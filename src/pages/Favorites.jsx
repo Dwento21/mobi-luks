@@ -122,7 +122,7 @@ export default function Favorites() {
           <p className="text-zinc-500 mt-2">Тут зібрані товари, які вам сподобались.</p>
         </div>
         {!user ? (
-          <Link to="/login" className="text-sm text-blue-600 hover:underline">
+          <Link to="/login" className="text-sm text-orange-600 hover:underline">
             Увійдіть, щоб зберігати обране в акаунті
           </Link>
         ) : null}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ShieldCheck, Truck, CreditCard, MapPin, CheckCircle2, Lock, Store } from 'lucide-react';
+import { ShieldCheck, Truck, CreditCard, CheckCircle2, Lock, Store } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,7 +19,6 @@ import { normalizeUaPhone } from '@/lib/utils';
 
 const deliveryLabelMap = {
   novaposhta: 'Нова Пошта',
-  courier: "Кур'єр",
   pickup: 'Самовивіз',
 };
 
@@ -58,14 +57,6 @@ function clearCheckoutIdempotencyKey() {
   window.sessionStorage.removeItem(CHECKOUT_IDEMPOTENCY_STORAGE_KEY);
 }
 
-const courierAddressDirectory = {
-  'Городенка': ['вул. Богуна', 'вул. Шевченка', 'вул. Ринкова', 'вул. Винниченка', 'вул. Січових Стрільців'],
-  'Івано-Франківськ': ['вул. Незалежності', 'вул. Галицька', 'вул. Мазепи', 'вул. Дністровська', 'вул. Коновальця'],
-  'Коломия': ['просп. Михайла Грушевського', 'вул. Валова', 'вул. Театральна', 'вул. Січових Стрільців', 'вул. Бандери'],
-  'Чернівці': ['вул. Головна', 'вул. Руська', 'вул. Героїв Майдану', 'вул. Кобилянської', 'просп. Незалежності'],
-  'Тлумач': ['вул. Макуха', 'вул. Винниченка', 'вул. Грушевського', 'вул. Шевченка', 'вул. Петлюри'],
-};
-
 export default function Checkout() {
   const navigate = useNavigate();
   const { user, profile, signUp } = useAuth();
@@ -88,10 +79,6 @@ export default function Checkout() {
   const [showCitySuggestions, setShowCitySuggestions] = useState(false);
   const [warehouseQuery, setWarehouseQuery] = useState('');
   const [showWarehouseSuggestions, setShowWarehouseSuggestions] = useState(false);
-  const [courierCityQuery, setCourierCityQuery] = useState('');
-  const [showCourierCitySuggestions, setShowCourierCitySuggestions] = useState(false);
-  const [courierStreetQuery, setCourierStreetQuery] = useState('');
-  const [showCourierStreetSuggestions, setShowCourierStreetSuggestions] = useState(false);
 
   const [formData, setFormData] = useState({
     firstName: '',
@@ -199,25 +186,11 @@ export default function Checkout() {
     setFormData((prev) => ({ ...prev, city: '', branch: '' }));
   }, [deliveryMethod]);
 
-  useEffect(() => {
-    if (deliveryMethod !== 'courier') {
-      setCourierCityQuery('');
-      setCourierStreetQuery('');
-      setShowCourierCitySuggestions(false);
-      setShowCourierStreetSuggestions(false);
-      return;
-    }
-
-    setCourierCityQuery(formData.city || '');
-    setCourierStreetQuery(formData.street || '');
-  }, [deliveryMethod, formData.city, formData.street]);
-
   const subtotal = useMemo(() => calculateCartSubtotal(cartItems), [cartItems]);
   const discountPercent = promo?.discountPercent || 0;
   const discountAmount = useMemo(() => calculateDiscountAmount(subtotal, discountPercent), [subtotal, discountPercent]);
   const deliveryCost = useMemo(() => getDeliveryCost(deliveryMethod, subtotal), [deliveryMethod, subtotal]);
   const total = useMemo(() => subtotal - discountAmount + deliveryCost, [subtotal, discountAmount, deliveryCost]);
-  const courierCityOptions = useMemo(() => Object.keys(courierAddressDirectory), []);
   const filteredWarehouseOptions = useMemo(() => {
     const normalizedQuery = warehouseQuery.trim().toLowerCase();
     if (!normalizedQuery) return warehouseOptions.slice(0, 12);
@@ -226,27 +199,6 @@ export default function Checkout() {
       .filter((warehouse) => String(warehouse.name || '').toLowerCase().includes(normalizedQuery))
       .slice(0, 12);
   }, [warehouseOptions, warehouseQuery]);
-  const filteredCourierCities = useMemo(() => {
-    const normalizedQuery = courierCityQuery.trim().toLowerCase();
-    if (!normalizedQuery) return courierCityOptions;
-
-    return courierCityOptions.filter((city) => city.toLowerCase().includes(normalizedQuery));
-  }, [courierCityOptions, courierCityQuery]);
-  const selectedCourierCity = useMemo(
-    () => courierCityOptions.find((city) => city.toLowerCase() === courierCityQuery.trim().toLowerCase()) || '',
-    [courierCityOptions, courierCityQuery],
-  );
-  const courierStreetOptions = useMemo(
-    () => (selectedCourierCity ? (courierAddressDirectory[selectedCourierCity] || []) : []),
-    [selectedCourierCity],
-  );
-  const filteredCourierStreets = useMemo(() => {
-    const normalizedQuery = courierStreetQuery.trim().toLowerCase();
-    if (!normalizedQuery) return courierStreetOptions;
-
-    return courierStreetOptions.filter((street) => street.toLowerCase().includes(normalizedQuery));
-  }, [courierStreetOptions, courierStreetQuery]);
-
   const savePendingPayment = (order) => {
     if (typeof window === 'undefined') return;
 
@@ -394,36 +346,6 @@ export default function Checkout() {
     setFormData((prev) => ({ ...prev, branch: warehouse.name || '' }));
   };
 
-  const handleCourierCityInputChange = (event) => {
-    const nextValue = event.target.value;
-    setCourierCityQuery(nextValue);
-    setShowCourierCitySuggestions(true);
-    setCourierStreetQuery('');
-    setShowCourierStreetSuggestions(false);
-    setFormData((prev) => ({ ...prev, city: nextValue, street: '' }));
-  };
-
-  const handleSelectCourierCity = (city) => {
-    setCourierCityQuery(city);
-    setShowCourierCitySuggestions(false);
-    setCourierStreetQuery('');
-    setShowCourierStreetSuggestions(true);
-    setFormData((prev) => ({ ...prev, city, street: '' }));
-  };
-
-  const handleCourierStreetInputChange = (event) => {
-    const nextValue = event.target.value;
-    setCourierStreetQuery(nextValue);
-    setShowCourierStreetSuggestions(true);
-    setFormData((prev) => ({ ...prev, street: nextValue }));
-  };
-
-  const handleSelectCourierStreet = (street) => {
-    setCourierStreetQuery(street);
-    setShowCourierStreetSuggestions(false);
-    setFormData((prev) => ({ ...prev, street }));
-  };
-
   const createAccountIfNeeded = async () => {
     if (isAuthenticated || !formData.createAccount) return null;
     if (!formData.password || formData.password.length < 8) throw new Error('Пароль мінімум 8 символів');
@@ -455,10 +377,6 @@ export default function Checkout() {
       if (!pickup.canFulfill) return 'Не всі товари з кошика зараз є в магазинах. Змініть кількість або оберіть доставку';
     }
 
-    if (deliveryMethod === 'courier' && (!formData.city.trim() || !formData.street.trim() || !formData.house.trim())) {
-      return "Заповніть адресу для кур'єра";
-    }
-
     return null;
   };
 
@@ -488,9 +406,6 @@ export default function Checkout() {
           branch: deliveryMethod === 'pickup' ? selectedPickupStore?.address || '' : formData.branch,
           cityRef: deliveryMethod === 'novaposhta' ? selectedCityRef : null,
           warehouseRef: deliveryMethod === 'novaposhta' ? selectedWarehouseRef : null,
-          street: deliveryMethod === 'courier' ? formData.street : '',
-          house: deliveryMethod === 'courier' ? formData.house : '',
-          apt: deliveryMethod === 'courier' ? formData.apt : '',
         },
         items: cartItems,
         promoCode: promo?.code || '',

@@ -196,7 +196,7 @@ export default function StoresProducts() {
                 <Button
                   type="button"
                   variant="ghost"
-                  className="h-12 rounded-xl px-6 font-semibold text-blue-700 hover:bg-blue-50"
+                  className="h-12 rounded-xl px-6 font-semibold text-orange-700 hover:bg-orange-50"
                   disabled={isLoadingMore}
                   onClick={() => {
                     setAppendMode(true);

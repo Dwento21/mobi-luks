@@ -6,7 +6,7 @@ export default function NotFound() {
   return (
     <div className="min-h-[70vh] bg-zinc-50 flex items-center justify-center px-4 py-16">
       <div className="max-w-xl w-full bg-white border border-zinc-200 rounded-3xl shadow-sm p-10 text-center">
-        <div className="w-20 h-20 rounded-full bg-blue-50 text-blue-600 mx-auto mb-6 flex items-center justify-center">
+        <div className="w-20 h-20 rounded-full bg-orange-50 text-orange-600 mx-auto mb-6 flex items-center justify-center">
           <SearchX className="w-10 h-10" />
         </div>
 
@@ -18,7 +18,7 @@ export default function NotFound() {
 
         <div className="flex flex-col sm:flex-row gap-3 justify-center">
           <Link to="/shop">
-            <Button className="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white">
+            <Button className="w-full sm:w-auto bg-orange-500 hover:bg-orange-600 text-white">
               Перейти до каталогу
             </Button>
           </Link>

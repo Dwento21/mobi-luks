@@ -1,63 +1,45 @@
-# CLAUDE.md
+# CLAUDE.md — Мобі-Люкс
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Магазин електроніки «Мобі-Люкс», Городенка. Каталог/залишки — 1С/BAS. Спілкування та UI — українською.
 
-Інтернет-магазин «Мобі-Люкс» (Городенка): смартфони та аксесуари, каталог і залишки синхронізуються з 1С/BAS. Інтерфейс і тексти користувачу — українською; спілкуватися з власником проєкту слід українською.
+## Робочий процес
 
-## Команди
+* Одна конкретна задача за раз. Прості зміни — точкова правка і перевірка; складні — короткий план. Погоджуй значні архітектурні, бізнесові та незворотні рішення.
+* Перед змінами перевір git status та відповідний код. Зберігай сторонні зміни. Не роби масових рефакторингів/оновлень без потреби.
+* Claude Pro: читай цільові файли/діапазони; уникай повного сканування, node_modules, dist, фото, великих логів. Без agent teams; субагенти/MCP лише за потреби. Superpowers — складні задачі; frontend-design — UI; Context7 — документація; Playwright — браузерні сценарії.
+* Зберігай конвенції, перевикористовуй компоненти. Без зайвих залежностей і зміни стеку.
+* Підсумок: зміни, фактичні перевірки, ризики, залишок роботи. Значущі рішення — у наявній документації.
 
-```bash
-npm install
-npm run db:migrate        # prisma migrate deploy (застосувати міграції)
-npm run db:seed           # демо-дані; відмовляється при NODE_ENV=production; адмін лише з ADMIN_EMAIL/ADMIN_PASSWORD
-npm start                 # фронтенд (Vite, :3000) + API (Express, :8787) разом (concurrently)
-npm run dev               # лише Vite
-npm run payment-server    # лише API (node server/payment-server.js)
-npm run build             # vite build → dist/
-npm run products:import -- <file.xlsx|csv>
-```
+## Навігація
 
-- **Лінтера, перевірки типів і тестового фреймворку немає** (`npm run lint` — заглушка `echo`). Перевірка змін: `npm run build` + ручний запуск API/ендпоінтів. Файли `scripts/test-*.mjs` — інтеграційні скрипти проти локальної БД, не unit-тести (`node scripts/test-onec-sync.mjs`).
-- Після зміни `prisma/schema.prisma`: створити SQL у `prisma/migrations/<timestamp>_<name>/migration.sql`, `npx prisma migrate deploy`, `npx prisma generate`.
-- Скрипти, що читають `.env.local` через dotenv/pg, запускати з кореня репозиторію. Для тимчасових скриптів `dotenv.config({ path: '.env.local', override: true })`, інакше може підхопитися інший `DATABASE_URL`.
-- Конфіг: `.env.local` (пріоритет) і `.env`; повний перелік змінних — `.env.example`. На проді обов'язково `NODE_ENV=production`; за reverse-proxy — `TRUST_PROXY=1` (інакше rate-limit бачить одну IP); для листів — `SMTP_*`; `ENABLE_DEBUG_RESET=true` лише для локальної розробки без SMTP.
-- `npm run dev:all` використовує `npm.cmd` — проєкт розробляється на Windows.
+* React 19, Vite 6, Tailwind 4, react-router-dom; JavaScript/JSX. Маршрути/гварди: `src/App.jsx`; сторінки: `src/pages/`; адмінка: `src/pages/admin/`. Спільні `components/ui/`, `lib/`, `hooks/` — у корені (аліас `@` = корінь).
+* API Express: `server/payment-server.js` — підключення middleware/роутів; `server/routes/` — фабрики роутерів, `server/lib/` — бізнес-логіка. Залежності передавати явно.
+* Клієнтський API: `lib/storeApi.js` (`apiFetch`, `normalizeProduct`); корзина/порівняння/обране — `lib/cart.js`, `lib/compare.js`, `lib/favorites.js`.
+* PostgreSQL, Prisma 7 + adapter-pg: `prisma/schema.prisma`, `prisma/migrations/`. Старі SQL-файли та коренева папка migrations/ не є актуальним шляхом розгортання.
+* Деталі інтеграцій, фото, SEO, Windows і команд — `docs/CLAUDE-REFERENCE.md`. Читай лише потрібний розділ, без автоматичного імпорту.
 
-## Архітектура
+## Незмінні правила магазину
 
-Фронтенд і бекенд — один репозиторій, дві окремі програми:
+* Ціни, знижки, наявність, підсумок і права на замовлення перевіряються сервером; не довіряй даним клієнта. Зберігай транзакційне списання залишків та ідемпотентність замовлень.
+* LiqPay: замовлення після перевіреного вебхука (підпис, сума, валюта), не після повернення в браузер. Зберігай захист від повторних вебхуків і механізм повернення за недоступності товару.
+* Не послаблюй JWT/httpOnly, CSRF, token_version, авторизацію admin/user, rate-limit та обмеження тіла запиту. Не змінюй порядок middleware без перевірки.
+* 1С/BAS — джерело каталогу та наявності v1. Не підміняй правила групування варіантів, відповідність складів, статуси наявності чи поведінку самовивозу. Джерело конфігурації магазинів: `server/config/stores.js`.
+* Не логуй і не передавай секрети/персональні дані стороннім сервісам, не коміть їх. Конфіг — `.env.example`. Тести лише локально, без реальних платежів, листів, production-синхронізації. Перед міграцією/seed/import перевір БД. Production-операції, видалення даних, деплой та push — за явною згодою.
 
-- **Клієнт**: React 19 + Vite 6 + Tailwind 4, `react-router-dom`. Алиас `@` = корінь репозиторію (`@/lib/x` → `lib/x`), тому `lib/`, `components/` (shadcn-подібні `components/ui/*`), `hooks/` лежать у корені, а `src/` містить лише `pages/`, `components/` (Layout, роут-гварди) і `App.jsx`. Усі маршрути та їх гварди — у `src/App.jsx` (`ProtectedRoute`, `AdminRoute`); адмінка — `src/pages/admin/`. Бандл не розділений на чанки (один JS ≈1.4 МБ).
-- **API**: `server/payment-server.js` — лише точка входу (CORS, порядок парсерів тіла, підключення роутерів). Логіка в `server/routes/*.js` (по роутеру на домен; фабрики `createXRouter({ prisma, ... })` — залежності передаються явно, глобального стану немає) і `server/lib/*` (конфіг, замовлення, залишки, авторизація, rate-limit, LiqPay, Telegram, пошта).
-- **Клієнтський доступ до API**: уся комунікація — `lib/storeApi.js` (`apiFetch` + `normalizeProduct`), cookie-сесія з double-submit CSRF (`x-csrf-token`). Корзина/порівняння/обране — `lib/cart.js`, `lib/compare.js`, `lib/favorites.js`.
-- **БД**: PostgreSQL + Prisma 7 з драйвером `@prisma/adapter-pg`; схема `prisma/schema.prisma`, міграції `prisma/migrations/`. Є й застарілі `migrations/`, `setup_database.sql`, `seed_data.sql` — не використовуються для розгортання.
+## Дизайн і якість
 
-### Ключові механізми (потрібно читати кілька файлів)
+* Бренд: #FF5722, #FF8C00, #F2F2F2, чорний; Montserrat для заголовків, Inter для тексту. Без синіх акцентів; зберігай існуючі токени Tailwind/CSS і композицію.
+* Mobile: 375 px, touch targets ≥ 44 px, без горизонтального скролу; sticky-панель купівлі. Доступність: клавіатура, фокус, контраст, підписи форм.
+* Пріоритети: каталог, чекаут, доставка, швидкість, SEO. Гривня, українська локаль; не вигадуй ціни, характеристики, наявність чи гарантії.
 
-- **Замовлення і ціни**: сервер не довіряє клієнтським цінам; `server/lib/order-service.js` перераховує кошик з БД (`resolveCartItemsFromDatabase`, `server/lib/cart.js`), застосовує промокод, формує `draft`, а `persistOrderFromDraft` у транзакції списує залишок (`order-stock.js`). Ідемпотентність — через `idempotencyKey` → детермінований `order_number`. Користувач для замовлення береться з сесії (`optionalAuth`), а не з тіла запиту; списки/скасування замовлень — лише за `user_id`.
-- **Онлайн-оплата (LiqPay)**: `routes/payments.js` створює `PendingPayment`, замовлення (`Order`) створюється лише з вебхука `routes/liqpay-webhook.js` після перевірки підпису/суми/валюти. Якщо товару вже немає — автоповернення (`refundPendingPaymentWithoutOrder`). Оплата при отриманні йде через `routes/orders.js`.
-- **Авторизація**: JWT (HS256, jose) у httpOnly-cookie, `server/lib/security.js` + `auth-guards.js`. Claim `tv` звіряється з `users.token_version` — скидання пароля підвищує версію й анулює всі сесії. Паролі PBKDF2 (async), 8–128 символів. Скидання пароля — токен 256 біт, лист через `server/lib/mailer.js`.
-- **Rate-limit**: in-memory (`server/lib/rate-limit.js`), IP = `req.ip`; `X-Forwarded-For` враховується лише за `TRUST_PROXY`.
-- **Ліміти тіла запиту** (порядок у `payment-server.js` важливий): 100 КБ за замовчуванням; 25 МБ лише для `/api/admin/products*` та `product-description-images` і `/api/integrations/1c/inventory` — після перевірки прав; 2 МБ для решти `/api/admin`; `/api/1c/exchange` має власні парсери (до 50 МБ) і Basic-авторизацію.
-- **Інтеграція з 1С/BAS** (1С доступна лише з віддаленого столу, тому дані «штовхає» агент):
-  - `scripts/onec-agent.ps1` читає OData локально і шле сторінки на `/api/1c/exchange/sync?mode=begin|page|commit` → `server/commerceml/odata-sync.js`;
-  - `server/commerceml/*` — обмін CommerceML (імпорт каталогу/пропозицій, `parser.js` на `sax`);
-  - `server/bas-odata-sync.js` — планувальний прямий OData-синк (`BAS_ODATA_*`), `server/lib/inventory.js` — залишки;
-  - `server/config/stores.js` — єдине місце з описом 4 фізичних магазинів та відповідністю складів 1С → магазин (`ONEC_WAREHOUSE_TO_STORE`) і груп номенклатури → категорій. `ensurePhysicalStoresSeeded` при старті оновлює імена магазинів у БД з цього файлу.
-  - `docs/PLAN-v1.md` — модель наявності: «є в магазині» / «привеземо з іншого» / «немає»; v1 = лише товари з 1С.
-- **Каталог моделей**: `server/variant-groups.js` групує варіанти (колір/пам'ять) в одну картку моделі (`annotateProducts` → `model_name`, `color_count`, `memory_count`, `price_from`); бренд «вживані» (`HIDDEN_BRAND_PATTERN`) приховується з вітрини (`server/commerceml/aggregates.js`).
-- **Самовивіз**: `/api/pickup-availability` повертає по кожному магазину `ready`, `availableItems`, `totalItems`; чекаут (`src/pages/Checkout.jsx`) сам обирає магазин, де є ВСІ товари. Доставка — Нова Пошта (проксі `routes/novaposhta.js`) або самовивіз; кур'єр вимкнений, залишки його коду в `Checkout.jsx` мертві.
-- **Фото товарів**: файли в `public/uploads/products/` (у `.gitignore` — не потрапляють у git, переносяться на сервер окремо). Конвеєр: `scripts/fetch-official-photos.mjs` → `scripts/trim-photo-margins.mjs` (`scripts/lib/trim-margins.mjs`) → `scripts/link-product-photos.js` (маніфест `data/photos/official.json`); hero-зображення — `scripts/build-hero-art.mjs`. `sharp` на Windows блокує файли, відкриті за шляхом — читайте у Buffer перед перезаписом. Характеристики/описи: `scripts/apply-specs.js`, `data/specs/`.
-- **SEO**: мета-теги виставляються на клієнті (`lib/seo.js`), `robots.txt` і `sitemap.xml` генерує API (`routes/system.js`, у dev проксуються Vite; потрібен `SITE_URL`).
+## Команди та перевірки
 
-## Брендбук і стиль
+* `npm start` — Vite :3000 + Express :8787; `npm run dev` — лише фронтенд; `npm run payment-server` — API.
+* `npm run build` — обов'язкова перевірка після змін фронтенду/спільного коду. Для API — цільові локальні запити або відповідні інтеграційні скрипти. Для UI — перевірка зміненого сценарію в браузері, за потреби Playwright.
+* `npm run lint` наразі заглушка; автоматизований тестовий фреймворк відсутній. Не вважай це успішним lint/test. `scripts/test-*.mjs` — інтеграційні скрипти, запуск лише на локальній тестовій БД.
+* Зміни Prisma: міграція SQL у `prisma/migrations/` + `npx prisma generate`; застосування `npx prisma migrate deploy` лише після перевірки середовища. Решта команд — у довіднику.
+* Відтворювано перевіряй зміни цін, повторної оплати, залишків, авторизації, чекауту.
 
-- Кольори: основний `#FF5722`, акцент/знижки `#FF8C00`, нейтральний `#F2F2F2`, чорний. Шрифти: Montserrat (заголовки, wordmark «МОБІ-ЛЮКС», CTA — `font-heading`) + Inter (текст). Палітра `orange-*` у `src/index.css` перевизначена на бренд; синього в інтерфейсі бути не повинно (залишки `blue-*` — борг).
-- Мобільна версія обов'язкова (перевіряти на 375 px): тач-цілі ≥ 44 px, без горизонтального скролу, липка панель купівлі на сторінці товару.
+## Compact Instructions
 
-## Підводні камені
-
-- Змішані закінчення рядків (CRLF/LF) у файлах; при автоматичних правках (скрипти, `Edit`) нормалізуйте `\r\n` ↔ `\n`, інакше точний збіг рядка не спрацює. У python/bash heredoc зайве екранування `\b`.
-- `SheetJS` (`xlsx`) встановлюється з `cdn.sheetjs.com`; його ESM-збірка не вміє `writeFile/readFile` без `set_fs` — користуйтесь `XLSX.write(..., { type: 'buffer' })` / `XLSX.read(buffer)`.
-- Адреси двох магазинів («Мобі Люкс 1/2») у `stores.js` розходяться з Google Maps — власник свідомо залишив як є.
-- `payment-server.js` до розбиття був монолітом на ~5000 рядків; у `git log` старі номери рядків не збігаються з поточними.
+Під час стискання контексту зберігай поточну задачу, бізнес-інваріанти, змінені файли, рішення, фактичні результати перевірок і наступний крок. Не переносити у новий контекст великі логи, повні файли та непотрібні повтори.
