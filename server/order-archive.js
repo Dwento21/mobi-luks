@@ -85,7 +85,8 @@ async function exportOrdersToWorkbook(orders) {
 
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Архів замовлень');
-  XLSX.writeFile(workbook, ARCHIVE_FILE);
+  // Запис через буфер: у SheetJS 0.20 ESM-збірка не має доступу до файлової системи (writeFile без set_fs не працює)
+  await fs.writeFile(ARCHIVE_FILE, XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }));
 
   return ARCHIVE_FILE;
 }

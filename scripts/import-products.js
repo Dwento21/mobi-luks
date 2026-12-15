@@ -550,7 +550,8 @@ function loadSourceFile(absolutePath) {
     return { rows, rawMatrix };
   }
 
-  const workbook = xlsx.readFile(absolutePath, { cellDates: false, raw: false });
+  // Читання через буфер (SheetJS 0.20 ESM без set_fs не вміє читати файли напряму)
+  const workbook = xlsx.read(fs.readFileSync(absolutePath), { type: 'buffer', cellDates: false, raw: false });
   const firstSheet = workbook.SheetNames[0];
   if (!firstSheet) throw new Error('No sheets found in file');
 
