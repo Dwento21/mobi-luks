@@ -68,6 +68,8 @@ model Product {
   @@index([brand], map: "idx_products_brand")
   @@index([category], map: "idx_products_category")
   @@index([is_active], map: "idx_products_is_active")
+  @@index([is_active, category], map: "idx_products_active_category")
+  @@index([is_active, price], map: "idx_products_active_price")
   @@map("products")
 }
 

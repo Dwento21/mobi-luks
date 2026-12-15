@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { ArrowRight, ChevronLeft, ChevronRight, CreditCard, MapPin, Smartphone, Store, Truck } from 'lucide-react';
 import { fetchHomeSummary, fetchProductsPage } from '@/lib/storeApi';
 import { addToCart } from '@/lib/cart';
+import { buildOrganizationJsonLd, useSeo } from '@/lib/seo';
 import { hasProductPhoto } from '@/lib/images';
 import { formatUAH } from '@/lib/currency';
 
@@ -49,7 +50,7 @@ function ProductCard({ product }) {
             addToCart(product);
             toast.success(`${product.name} додано до кошика`);
           }}
-          className="h-9 w-full rounded-lg bg-orange-500 font-heading text-sm font-bold text-white transition-colors hover:bg-orange-600"
+          className="h-11 sm:h-9 w-full rounded-lg bg-orange-500 font-heading text-sm font-bold text-zinc-950 transition-colors hover:bg-orange-600"
         >
           В кошик
         </button>
@@ -100,6 +101,11 @@ function Shelf({ title, subtitle, products, href }) {
 const brandPath = (brand) => `/shop?brand=${encodeURIComponent(brand)}`;
 
 export default function Home() {
+  useSeo({
+    title: 'Мобі-Люкс — смартфони в Городенці: купити з гарантією та самовивозом',
+    description: 'Інтернет-магазин смартфонів Мобі-Люкс у Городенці: офіційна гарантія, самовивіз із 4 магазинів, доставка Новою поштою.',
+    jsonLd: buildOrganizationJsonLd(),
+  });
   const [summary, setSummary] = useState(null);
   const [shelves, setShelves] = useState({ latest: [], cheapest: [], brands: [] });
   const [isLoading, setIsLoading] = useState(true);

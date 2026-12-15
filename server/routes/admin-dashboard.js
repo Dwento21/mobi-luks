@@ -83,8 +83,8 @@ export function createAdminDashboardRouter({ prisma, requireAuth }) {
       orders.forEach((order) => {
         const status = normalizeOrderStatusValue(order.status);
         const total = toNumber(order.total_amount, 0);
-        const delivery = String(order.delivery_method || 'РќРµ РІРєР°Р·Р°РЅРѕ').trim() || 'РќРµ РІРєР°Р·Р°РЅРѕ';
-        const payment = String(order.payment_method || 'РќРµ РІРєР°Р·Р°РЅРѕ').trim() || 'РќРµ РІРєР°Р·Р°РЅРѕ';
+        const delivery = String(order.delivery_method || 'Не вказано').trim() || 'Не вказано';
+        const payment = String(order.payment_method || 'Не вказано').trim() || 'Не вказано';
         const dayKey = new Date(order.created_at).toISOString().slice(0, 10);
 
         statusSummaryMap.set(status, {

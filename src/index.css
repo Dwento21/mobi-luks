@@ -71,7 +71,7 @@
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.145 0 0);
     --primary: #ff5722;
-    --primary-foreground: oklch(0.99 0 0);
+    --primary-foreground: #0a0a0a; /* чорний на #ff5722 ≈ 6.6:1; білий давав 3.16:1 (нижче WCAG AA) */
     --secondary: #f2f2f2;
     --secondary-foreground: oklch(0.205 0 0);
     --muted: oklch(0.97 0 0);
@@ -136,6 +136,11 @@
   * {
     @apply border-border outline-ring/50;
     }
+  /* Помітний фокус з клавіатури (раніше 0.8px з 50% прозорості) */
+  :focus-visible {
+    outline: 2px solid #111;
+    outline-offset: 2px;
+  }
   body {
     @apply bg-background text-foreground;
     }
@@ -260,4 +265,11 @@
   input, select, textarea {
     font-size: max(16px, 1em);
   }
+}
+
+/* Оранжевий текст/посилання на світлому фоні: orange-800 ≈ 4.9:1 замість 3.5:1.
+   Поза @layer, щоб перекрити утиліти Tailwind. */
+.text-orange-600,
+.text-orange-700 {
+  color: var(--color-orange-800);
 }

@@ -1,8 +1,10 @@
+import { useSeo } from '@/lib/seo';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { User, Package, MapPin, Heart, Settings, LogOut } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 
 export default function AccountLayout() {
+  useSeo({ title: 'Особистий кабінет', description: 'Особистий кабінет покупця Мобі-Люкс.', noindex: true });
   const navigate = useNavigate();
   const { profile, user, signOut } = useAuth();
 

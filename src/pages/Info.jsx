@@ -1,33 +1,24 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { CheckCircle2, Clock3, CreditCard, HeadphonesIcon, Mail, MapPin, MessageSquare, Phone, RefreshCcw, SendHorizontal, ShieldCheck, Truck, Zap } from 'lucide-react';
+import { CheckCircle2, Clock3, CreditCard, HeadphonesIcon, Mail, MessageSquare, Phone, RefreshCcw, SendHorizontal, ShieldCheck, Truck, Zap } from 'lucide-react';
 import { FREE_NOVA_POSHTA_THRESHOLD } from '@/lib/commerce';
 import { createContactMessage } from '@/lib/storeApi';
+import { PHYSICAL_STORES } from '@/server/config/stores.js';
+import { buildBreadcrumbJsonLd, buildLocalBusinessJsonLd, useSeo } from '@/lib/seo';
 
-const storeLocations = [
-  {
-    name: 'Мобі Люкс',
-    address: 'вулиця Ринкова, 6, Городенка, Івано-Франківська область, 78100',
-    mapUrl: 'https://www.google.com/maps/search/?api=1&query=Городенка+вулиця+Ринкова+6',
-  },
-  {
-    name: 'Овен',
-    address: '1Б, вулиця Тараса Шевченка, 81, Городенка, Івано-Франківська область, 78100',
-    mapUrl: 'https://www.google.com/maps/search/?api=1&query=Городенка+Тараса+Шевченка+81+1Б',
-  },
-  {
-    name: 'Мобі Люкс',
-    address: 'вулиця Тараса Шевченка, 42, Городенка, Івано-Франківська область, 78100',
-    mapUrl: 'https://www.google.com/maps/search/?api=1&query=Городенка+Тараса+Шевченка+42',
-  },
-  {
-    name: 'Мобі Люкс',
-    address: 'вулиця Івана Богуна, 1А, Городенка, Івано-Франківська область, 78100',
-    mapUrl: 'https://www.google.com/maps/search/?api=1&query=Городенка+Івана+Богуна+1А',
-  },
-];
+// Єдине джерело адрес магазинів — server/config/stores.js (так само бачить покупець у чекауті)
+const storeLocations = PHYSICAL_STORES.map((store) => ({
+  name: store.name,
+  address: `${store.address}, Городенка`,
+  mapUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`Городенка ${store.address.replace(/^вул\.\s*/i, '')}`)}`,
+}));
 
 function AboutPage() {
+  useSeo({
+    title: 'Про магазин Мобі-Люкс',
+    description: 'Мобі-Люкс — магазини смартфонів і техніки в Городенці: офіційна гарантія, чесна консультація, самовивіз і доставка.',
+    jsonLd: buildBreadcrumbJsonLd([{ name: 'Головна', path: '/' }, { name: 'Про нас', path: '/about' }]),
+  });
   return (
     <div className="bg-zinc-50 min-h-screen">
       <section className="relative h-[260px] md:h-[320px] overflow-hidden">
@@ -81,20 +72,20 @@ function AboutPage() {
       <section className="bg-orange-500 py-10">
         <div className="container mx-auto px-4 grid grid-cols-2 md:grid-cols-4 gap-6 text-white text-center">
           <div>
-            <p className="text-4xl font-bold">9+</p>
-            <p className="text-orange-100 text-sm mt-1">років на ринку</p>
+            <p className="text-4xl font-bold">{PHYSICAL_STORES.length}</p>
+            <p className="text-orange-100 text-sm mt-1">магазини в Городенці</p>
           </div>
           <div>
-            <p className="text-4xl font-bold">50k+</p>
-            <p className="text-orange-100 text-sm mt-1">задоволених клієнтів</p>
+            <p className="text-4xl font-bold">0 ₴</p>
+            <p className="text-orange-100 text-sm mt-1">самовивіз із магазину</p>
           </div>
           <div>
-            <p className="text-4xl font-bold">1000+</p>
-            <p className="text-orange-100 text-sm mt-1">товарів у каталозі</p>
+            <p className="text-4xl font-bold">14</p>
+            <p className="text-orange-100 text-sm mt-1">днів на повернення</p>
           </div>
           <div>
-            <p className="text-4xl font-bold">100%</p>
-            <p className="text-orange-100 text-sm mt-1">офіційна гарантія</p>
+            <p className="text-4xl font-bold">12+</p>
+            <p className="text-orange-100 text-sm mt-1">місяців гарантії</p>
           </div>
         </div>
       </section>
@@ -117,10 +108,6 @@ function AboutPage() {
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-5 h-5 text-green-600 shrink-0 mt-0.5" />
-                <span>Програма лояльності для постійних клієнтів.</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="w-5 h-5 text-green-600 shrink-0 mt-0.5" />
                 <span>Зручні точки самовивозу у місті Городенка.</span>
               </li>
             </ul>
@@ -132,6 +119,11 @@ function AboutPage() {
 }
 
 function DeliveryPage() {
+  useSeo({
+    title: 'Доставка та оплата',
+    description: 'Доставка Новою поштою по Україні, безкоштовний самовивіз із магазинів у Городенці, оплата карткою або при отриманні.',
+    jsonLd: buildBreadcrumbJsonLd([{ name: 'Головна', path: '/' }, { name: 'Доставка та оплата', path: '/delivery' }]),
+  });
   return (
     <div className="bg-zinc-50 min-h-screen py-10">
       <div className="container mx-auto px-4 max-w-5xl">
@@ -156,18 +148,10 @@ function DeliveryPage() {
                 </ul>
               </article>
               <article>
-                <h3 className="font-semibold text-zinc-900 mb-1">2. Кур'єрська доставка</h3>
-                <ul className="text-sm text-zinc-600 list-disc pl-5 space-y-1">
-                  <li>Адресна доставка по місту.</li>
-                  <li>Термін: у день замовлення (при оформленні до 14:00).</li>
-                  <li>Вартість: 150 грн.</li>
-                </ul>
-              </article>
-              <article>
-                <h3 className="font-semibold text-zinc-900 mb-1">3. Самовивіз</h3>
+                <h3 className="font-semibold text-zinc-900 mb-1">2. Самовивіз</h3>
                 <ul className="text-sm text-zinc-600 list-disc pl-5 space-y-1">
                   <li>Заберіть замовлення у зручному магазині.</li>
-                  <li>Готово до видачі орієнтовно через 30 хв.</li>
+                  <li>Ми повідомимо, коли замовлення буде готове до видачі.</li>
                   <li>Вартість: безкоштовно.</li>
                 </ul>
               </article>
@@ -209,7 +193,7 @@ function DeliveryPage() {
           <div className="bg-white border border-zinc-200 rounded-xl p-5 text-center">
             <Clock3 className="w-5 h-5 text-orange-600 mx-auto mb-2" />
             <p className="font-semibold text-zinc-900 mb-1">Підтримка</p>
-            <p className="text-sm text-zinc-600">Служба підтримки працює щодня з 09:00 до 21:00.</p>
+            <p className="text-sm text-zinc-600">Служба підтримки працює щодня з 08:00 до 18:00.</p>
           </div>
         </div>
       </div>
@@ -218,6 +202,14 @@ function DeliveryPage() {
 }
 
 function ContactsPage() {
+  useSeo({
+    title: 'Контакти та адреси магазинів у Городенці',
+    description: 'Адреси, телефони та графік роботи магазинів Мобі-Люкс у Городенці. Щодня з 08:00 до 18:00.',
+    jsonLd: [
+      ...buildLocalBusinessJsonLd(PHYSICAL_STORES),
+      buildBreadcrumbJsonLd([{ name: 'Головна', path: '/' }, { name: 'Контакти', path: '/contacts' }]),
+    ],
+  });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
@@ -257,14 +249,6 @@ function ContactsPage() {
           <div className="md:col-span-4 space-y-4">
             <article className="bg-white border border-zinc-200 rounded-xl p-4">
               <h2 className="font-semibold text-zinc-900 mb-1 flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-orange-600" /> Адреса
-              </h2>
-              <p className="text-sm text-zinc-600">м. Городенка, вул. Тараса Шевченка, 81 (магазин “Овен”)</p>
-              <p className="text-sm text-zinc-600">Івано-Франківська область, 78100</p>
-            </article>
-
-            <article className="bg-white border border-zinc-200 rounded-xl p-4">
-              <h2 className="font-semibold text-zinc-900 mb-1 flex items-center gap-2">
                 <Phone className="w-4 h-4 text-emerald-600" /> Телефони
               </h2>
               <p className="text-sm text-zinc-600">+38 (098) 020-33-33</p>
@@ -283,8 +267,7 @@ function ContactsPage() {
               <h2 className="font-semibold text-zinc-900 mb-1 flex items-center gap-2">
                 <Clock3 className="w-4 h-4 text-orange-600" /> Графік роботи
               </h2>
-              <p className="text-sm text-zinc-600">Пн-Пт: 08:00 - 18:00</p>
-              <p className="text-sm text-zinc-600">Сб-Нд: 08:00 - 17:00</p>
+              <p className="text-sm text-zinc-600">Щодня: 08:00 - 18:00</p>
             </article>
           </div>
 

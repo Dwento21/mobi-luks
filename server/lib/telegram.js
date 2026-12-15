@@ -231,5 +231,5 @@ export function createTelegramService({ prisma }) {
     });
   }
 
-  return { notifyPickupOrderEvent };
+  return { notifyPickupOrderEvent, notifyAdmin: sendTelegramNotification };
 }

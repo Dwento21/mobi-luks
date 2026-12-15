@@ -14,6 +14,7 @@ import {
 import { jsonSafe } from '../lib/common.js';
 import { requireCsrf } from '../lib/security.js';
 import { orderRateLimiter } from '../lib/rate-limit.js';
+import { getDeliveryCost, normalizeDeliveryMethodKey } from '../../lib/commerce.js';
 import {
   buildIdempotentOrderNumber,
   buildOrderCreateResponse,
@@ -23,16 +24,29 @@ import {
 export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraftFromPayload, notifyPickupOrderEvent, optionalAuth, persistOrderFromDraft, prisma, recordPaymentLog, requireAuth }) {
   const router = express.Router();
 
+  // Повтор запиту з тим самим ключем повертає раніше створене замовлення — лише його власнику.
+  // 'conflict': ключ уже використано іншим користувачем (чужі дані не віддаємо).
+  async function findIdempotentReplay(orderNumber, authUserId) {
+    const existing = await prisma.order.findUnique({ where: { order_number: orderNumber }, include: { items: true } });
+    if (!existing) return null;
+    if (existing.user_id && existing.user_id !== authUserId) return 'conflict';
+
+    // суми для відповіді відновлюємо із збережених позицій (в Order окремих колонок немає)
+    const subtotal = (existing.items || []).reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 0), 0);
+    const deliveryCost = getDeliveryCost(normalizeDeliveryMethodKey(existing.delivery_method), subtotal);
+    const total = Number(existing.total_amount || 0);
+    const discountAmount = Math.max(0, Math.round((subtotal + deliveryCost - total) * 100) / 100);
+    return buildOrderCreateResponse(existing, { subtotal, discountAmount, deliveryCost });
+  }
+
   router.post('/api/orders/create', orderRateLimiter, optionalAuth, async (req, res) => {
     try {
       const idempotentOrderNumber = buildIdempotentOrderNumber(req.body?.idempotencyKey);
+      const authUserId = req.auth?.user?.id || null;
       if (idempotentOrderNumber) {
-        const existingOrder = await prisma.order.findUnique({
-          where: { order_number: idempotentOrderNumber },
-        });
-        if (existingOrder) {
-          return res.json(buildOrderCreateResponse(existingOrder));
-        }
+        const replay = await findIdempotentReplay(idempotentOrderNumber, authUserId);
+        if (replay === 'conflict') return res.status(409).json({ error: 'Idempotency key is already used' });
+        if (replay) return res.json(replay);
       }
 
       // користувач береться із сесії, а не з тіла запиту (інакше замовлення можна підкинути в чужу історію)
@@ -41,7 +55,9 @@ export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraft
         return res.status(400).json({ error: 'Online payment orders are created only after successful payment confirmation' });
       }
 
-      const createdOrder = await prisma.$transaction(async (tx) => {
+      let createdOrder;
+      try {
+        createdOrder = await prisma.$transaction(async (tx) => {
         const order = await persistOrderFromDraft(draft, { tx });
         await recordPaymentLog({
           tx,
@@ -57,7 +73,16 @@ export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraft
           },
         });
         return order;
-      });
+        });
+      } catch (txError) {
+        // паралельний запит із тим самим ключем уже створив замовлення (унікальний order_number) — віддаємо його
+        if (txError?.code === 'P2002' && idempotentOrderNumber) {
+          const replay = await findIdempotentReplay(idempotentOrderNumber, authUserId);
+          if (replay && replay !== 'conflict') return res.json(replay);
+          if (replay === 'conflict') return res.status(409).json({ error: 'Idempotency key is already used' });
+        }
+        throw txError;
+      }
 
       if (draft.deliveryMethodKey === 'pickup') {
         notifyPickupOrderEvent({

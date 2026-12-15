@@ -1,3 +1,4 @@
+import { useSeo } from '@/lib/seo';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
@@ -7,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { resetPassword, validateResetToken } from '@/lib/storeApi';
 
 export default function ResetPassword() {
+  useSeo({ title: 'Новий пароль', description: 'Новий пароль в магазині Мобі-Люкс.', noindex: true });
   const [params] = useSearchParams();
   const tokenFromUrl = useMemo(() => String(params.get('token') || '').trim(), [params]);
 

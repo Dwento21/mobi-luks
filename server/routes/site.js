@@ -4,18 +4,18 @@
 import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import { normalizeEmail, isLikelyEmail } from '../lib/common.js';
-import { contactMessageRateLimiter } from '../lib/rate-limit.js';
+import { contactMessageRateLimiter, promoValidateRateLimiter } from '../lib/rate-limit.js';
 
 export function createSiteRouter({ getHomePageSettings, prisma, resolvePromoConfig }) {
   const router = express.Router();
 
-  router.post('/api/promotions/validate', async (req, res) => {
+  router.post('/api/promotions/validate', promoValidateRateLimiter, async (req, res) => {
     try {
     const code = String(req.body?.code || '').trim();
     const promo = await resolvePromoConfig(code);
 
     if (!promo.valid) {
-      return res.status(400).json({ error: 'РџСЂРѕРјРѕРєРѕРґ РЅРµРґС–Р№СЃРЅРёР№ Р°Р±Рѕ РЅРµР°РєС‚РёРІРЅРёР№' });
+      return res.status(400).json({ error: 'Промокод недійсний або неактивний' });
     }
 
     return res.json({

@@ -1,3 +1,4 @@
+import { useSeo } from '@/lib/seo';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ShieldCheck, Truck, CreditCard, CheckCircle2, Lock, Store } from 'lucide-react';
@@ -41,14 +42,21 @@ function createCheckoutIdempotencyKey() {
   return `checkout:${randomPart}`;
 }
 
-function getOrCreateCheckoutIdempotencyKey() {
+// Ключ живе, лише доки не змінився вміст замовлення (відбиток). Якщо покупець змінив
+// кошик, доставку чи оплату після незавершеної спроби — генеруємо новий ключ, інакше сервер
+// відповідає 409 на кожну наступну спробу.
+function getOrCreateCheckoutIdempotencyKey(fingerprint = '') {
   if (typeof window === 'undefined') return createCheckoutIdempotencyKey();
 
-  const existing = window.sessionStorage.getItem(CHECKOUT_IDEMPOTENCY_STORAGE_KEY);
-  if (existing) return existing;
+  try {
+    const stored = JSON.parse(window.sessionStorage.getItem(CHECKOUT_IDEMPOTENCY_STORAGE_KEY) || 'null');
+    if (stored?.key && stored.fingerprint === fingerprint) return stored.key;
+  } catch {
+    // пошкоджений запис — створимо новий
+  }
 
   const nextKey = createCheckoutIdempotencyKey();
-  window.sessionStorage.setItem(CHECKOUT_IDEMPOTENCY_STORAGE_KEY, nextKey);
+  window.sessionStorage.setItem(CHECKOUT_IDEMPOTENCY_STORAGE_KEY, JSON.stringify({ key: nextKey, fingerprint }));
   return nextKey;
 }
 
@@ -58,6 +66,7 @@ function clearCheckoutIdempotencyKey() {
 }
 
 export default function Checkout() {
+  useSeo({ title: 'Оформлення замовлення', description: 'Оформлення замовлення в магазині Мобі-Люкс.', noindex: true });
   const navigate = useNavigate();
   const { user, profile, signUp } = useAuth();
   const isAuthenticated = Boolean(user);
@@ -66,6 +75,7 @@ export default function Checkout() {
   const [deliveryMethod, setDeliveryMethod] = useState(() => (getPreferredPickupStore() ? 'pickup' : 'novaposhta'));
   const [paymentMethod, setPaymentMethod] = useState('card');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
   const [cartItems, setCartItems] = useState(() => getCartItems());
   const [promo, setPromo] = useState(null);
 
@@ -211,12 +221,13 @@ export default function Checkout() {
   };
   const cashDescription = deliveryMethod === 'novaposhta' ? 'Комісія Нової Пошти 2% + 20 грн' : 'Без додаткової комісії';
   const selectedPickupStore = pickup.stores.find((store) => store.id === formData.pickupStore) || null;
-  const novaPoshtaPriceLabel = deliveryCost === 0 && deliveryMethod === 'novaposhta'
-    ? '1-3 дні • безкоштовно'
-    : `1-3 дні • ${formatUAH(getDeliveryCost('novaposhta', 0))}`;
+  // Вартість НП рахуємо від суми кошика незалежно від обраного способу, щоб плитка не розходилась з підсумком
+  const novaPoshtaCost = getDeliveryCost('novaposhta', subtotal);
+  const novaPoshtaPriceLabel = novaPoshtaCost === 0 ? '1-3 дні • безкоштовно' : `1-3 дні • ${formatUAH(novaPoshtaCost)}`;
 
   const handleInputChange = (event) => {
     const { id, value } = event.target;
+    setFieldErrors((prev) => (prev[id] ? { ...prev, [id]: '' } : prev));
     setFormData((prev) => ({ ...prev, [id]: id === 'phone' ? normalizeUaPhone(value) : value }));
   };
 
@@ -363,10 +374,17 @@ export default function Checkout() {
   };
 
   const validateForm = () => {
-    if (!formData.firstName.trim()) return "Вкажіть ім'я";
-    if (!formData.lastName.trim()) return 'Вкажіть прізвище';
-    if (!formData.phone.trim()) return 'Вкажіть телефон';
-    if (!/\S+@\S+\.\S+/.test(formData.email)) return 'Вкажіть коректний email';
+    const errors = {};
+    if (!formData.firstName.trim()) errors.firstName = "Вкажіть ім'я";
+    if (!formData.lastName.trim()) errors.lastName = 'Вкажіть прізвище';
+    if (formData.phone.replace(/\D/g, '').length < 12) errors.phone = 'Вкажіть телефон у форматі +380XXXXXXXXX';
+    if (!/\S+@\S+\.\S+/.test(formData.email)) errors.email = 'Вкажіть коректний email';
+    setFieldErrors(errors);
+    const firstInvalid = Object.keys(errors)[0];
+    if (firstInvalid) {
+      document.getElementById(firstInvalid)?.focus();
+      return Object.values(errors)[0];
+    }
 
     if (deliveryMethod === 'novaposhta' && (!selectedCityRef || !selectedWarehouseRef)) {
       return 'Оберіть місто та відділення Нової Пошти';
@@ -385,12 +403,20 @@ export default function Checkout() {
     if (cartItems.length === 0) return toast.error('Кошик порожній');
 
     const validationError = validateForm();
-    if (validationError) return toast.error(validationError);
+    if (validationError) return toast.error(validationError, { id: 'checkout-validation' });
 
     setIsSubmitting(true);
     try {
       const createdUserId = await createAccountIfNeeded();
-      const idempotencyKey = getOrCreateCheckoutIdempotencyKey();
+      const idempotencyKey = getOrCreateCheckoutIdempotencyKey(JSON.stringify({
+        items: cartItems.map((item) => [item.id, item.quantity, item.variantId ?? item.variant_id ?? null]),
+        paymentMethod,
+        deliveryMethod,
+        city: deliveryMethod === 'pickup' ? selectedPickupStore?.id || '' : selectedCityRef || formData.city,
+        branch: deliveryMethod === 'pickup' ? '' : selectedWarehouseRef || formData.branch,
+        promo: promo?.code || '',
+        user: createdUserId || user?.id || null,
+      }));
       const checkoutPayload = {
         idempotencyKey,
         userId: createdUserId || user?.id || null,
@@ -465,6 +491,9 @@ export default function Checkout() {
           orderId: order.orderNumber,
           paymentMethod: paymentLabelMap[paymentMethod],
           deliveryMethod: deliveryLabelMap[deliveryMethod],
+          deliveryPlace: deliveryMethod === 'pickup'
+            ? [selectedPickupStore?.name, selectedPickupStore?.address].filter(Boolean).join(', ')
+            : [formData.city, formData.branch].filter(Boolean).join(', '),
           date: order.createdAt,
         },
       });
@@ -494,7 +523,8 @@ export default function Checkout() {
       </header>
 
       <div className="container mx-auto px-4 py-8">
-        <form onSubmit={handleSubmit} className="flex flex-col lg:flex-row gap-8 max-w-6xl mx-auto">
+        <h1 className="sr-only">Оформлення замовлення</h1>
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col lg:flex-row gap-8 max-w-6xl mx-auto">
           <div className="flex-1 space-y-8">
             <section className="bg-white p-6 sm:p-8 rounded-2xl border border-zinc-200 shadow-sm">
               <div className="flex items-center justify-between mb-6">
@@ -506,10 +536,10 @@ export default function Checkout() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2"><Label htmlFor="firstName">Ім'я *</Label><Input id="firstName" className="h-12" value={formData.firstName} onChange={handleInputChange} /></div>
-                <div className="space-y-2"><Label htmlFor="lastName">Прізвище *</Label><Input id="lastName" className="h-12" value={formData.lastName} onChange={handleInputChange} /></div>
-                <div className="space-y-2"><Label htmlFor="phone">Телефон *</Label><Input id="phone" className="h-12" value={formData.phone} onChange={handleInputChange} /></div>
-                <div className="space-y-2"><Label htmlFor="email">Email *</Label><Input id="email" className="h-12" value={formData.email} onChange={handleInputChange} /></div>
+                <div className="space-y-2"><Label htmlFor="firstName">Ім'я *</Label><Input id="firstName" className="h-12" value={formData.firstName} onChange={handleInputChange} autoComplete="given-name" required aria-invalid={fieldErrors.firstName ? true : undefined} aria-describedby={fieldErrors.firstName ? 'firstName-error' : undefined} />{fieldErrors.firstName ? <p id="firstName-error" role="alert" className="text-sm text-red-600">{fieldErrors.firstName}</p> : null}</div>
+                <div className="space-y-2"><Label htmlFor="lastName">Прізвище *</Label><Input id="lastName" className="h-12" value={formData.lastName} onChange={handleInputChange} autoComplete="family-name" required aria-invalid={fieldErrors.lastName ? true : undefined} aria-describedby={fieldErrors.lastName ? 'lastName-error' : undefined} />{fieldErrors.lastName ? <p id="lastName-error" role="alert" className="text-sm text-red-600">{fieldErrors.lastName}</p> : null}</div>
+                <div className="space-y-2"><Label htmlFor="phone">Телефон *</Label><Input id="phone" className="h-12" value={formData.phone} onChange={handleInputChange} type="tel" inputMode="tel" autoComplete="tel" required aria-invalid={fieldErrors.phone ? true : undefined} aria-describedby={fieldErrors.phone ? 'phone-error' : undefined} />{fieldErrors.phone ? <p id="phone-error" role="alert" className="text-sm text-red-600">{fieldErrors.phone}</p> : null}</div>
+                <div className="space-y-2"><Label htmlFor="email">Email *</Label><Input id="email" className="h-12" value={formData.email} onChange={handleInputChange} type="email" inputMode="email" autoComplete="email" required aria-invalid={fieldErrors.email ? true : undefined} aria-describedby={fieldErrors.email ? 'email-error' : undefined} />{fieldErrors.email ? <p id="email-error" role="alert" className="text-sm text-red-600">{fieldErrors.email}</p> : null}</div>
               </div>
 
               {!isAuthenticated ? (
@@ -543,6 +573,8 @@ export default function Checkout() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="sm:col-span-2 flex gap-2">
                     <Input
+                      aria-label="Місто"
+                      autoComplete="address-level2"
                       value={cityQuery}
                       onChange={handleNovaCityInputChange}
                       onFocus={() => {
@@ -736,7 +768,9 @@ export default function Checkout() {
               </div>
               <div className="space-y-2 text-sm text-zinc-600">
                 <div className="flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-green-600" />Офіційна гарантія</div>
-                <div className="flex items-center gap-2"><Truck className="w-4 h-4 text-orange-500" />Відправка в день замовлення</div>
+                {deliveryMethod === 'pickup'
+                  ? <div className="flex items-center gap-2"><Store className="w-4 h-4 text-orange-500" />Забираєте в обраному магазині — безкоштовно</div>
+                  : <div className="flex items-center gap-2"><Truck className="w-4 h-4 text-orange-500" />Відправка Новою Поштою після підтвердження</div>}
               </div>
             </div>
           </div>

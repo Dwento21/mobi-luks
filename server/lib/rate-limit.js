@@ -56,7 +56,13 @@ const forgotPasswordTargetRateLimiter = createRateLimiter({
   windowMs: 60 * 60 * 1000,
   max: 3,
   label: 'forgot-password-target',
-  keyFn: (req) => String(req.body?.identifier || req.body?.email || req.body?.phone || '').trim().toLowerCase().slice(0, 200),
+  // телефон нормалізуємо до останніх 9 цифр, щоб формати +380…, 380…, 0… не обходили ліміт
+  keyFn: (req) => {
+    const raw = String(req.body?.identifier || req.body?.email || req.body?.phone || '').trim().toLowerCase().slice(0, 200);
+    if (raw.includes('@')) return raw;
+    const digits = raw.replace(/\D/g, '');
+    return digits.length >= 9 ? digits.slice(-9) : raw;
+  },
 });
 const resetPasswordRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, label: 'reset-password' });
 
@@ -65,6 +71,8 @@ const contactMessageRateLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, 
 
 // Відгуки клієнтів: на сайті показуємо лише схвалені (status = published); нові потрапляють як pending.
 // довідники Нової пошти: захищає наш API-ключ від вичерпання лімітів
+// Перебір промокодів
+const promoValidateRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30, label: 'promo-validate' });
 const novaPoshtaRateLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 60, label: 'novaposhta' });
 const reviewSubmitRateLimit = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, label: 'review-submit' });
 
@@ -79,4 +87,5 @@ export {
   contactMessageRateLimiter,
   reviewSubmitRateLimit,
   novaPoshtaRateLimiter,
+  promoValidateRateLimiter,
 };

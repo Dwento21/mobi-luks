@@ -1,4 +1,6 @@
+import { useSeo } from '@/lib/seo';
 export default function Privacy() {
+  useSeo({ title: 'Політика конфіденційності', description: 'Як магазин Мобі-Люкс збирає, зберігає та захищає персональні дані покупців.' });
   return (
     <div className="bg-zinc-50 min-h-screen py-10">
       <div className="container mx-auto px-4 max-w-4xl">

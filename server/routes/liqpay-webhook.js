@@ -27,6 +27,11 @@ import {
 } from '../lib/liqpay.js';
 import { hydrateDraftFromPendingPayment, orderPaymentStateSelect } from '../lib/order-helpers.js';
 
+// Decimal(0) у JS «правдивий», тому `refund_amount || total_amount` завжди брало 0 і відхиляло валідні refund-вебхуки
+function expectedRefundAmount(order) {
+  return toNumber(order?.refund_amount, 0) > 0 ? order.refund_amount : order?.total_amount;
+}
+
 export function createLiqPayWebhookRouter({ notifyPickupOrderEvent, persistOrderFromDraft, prisma, recordPaymentLog, refundPendingPaymentWithoutOrder, validateDraftStockForFulfillment }) {
   const router = express.Router();
 
@@ -66,7 +71,7 @@ export function createLiqPayWebhookRouter({ notifyPickupOrderEvent, persistOrder
           }
 
           if (providerPaymentStatus === PAYMENT_STATUS.REFUNDED) {
-            if (!isWebhookAmountCompatible(decoded?.amount, existingOrder.refund_amount || existingOrder.total_amount)) {
+            if (!isWebhookAmountCompatible(decoded?.amount, expectedRefundAmount(existingOrder))) {
               await recordPaymentLog({
                 tx,
                 orderId: existingOrder.id,
@@ -203,7 +208,7 @@ export function createLiqPayWebhookRouter({ notifyPickupOrderEvent, persistOrder
           : await tx.order.findUnique({ where: { order_number: orderNumber }, select: orderPaymentStateSelect });
 
         if (linkedOrder && providerPaymentStatus === PAYMENT_STATUS.REFUNDED) {
-          if (!isWebhookAmountCompatible(decoded?.amount, linkedOrder.refund_amount || linkedOrder.total_amount)) {
+          if (!isWebhookAmountCompatible(decoded?.amount, expectedRefundAmount(linkedOrder))) {
             await recordPaymentLog({
               tx,
               orderId: linkedOrder.id,

@@ -1,8 +1,10 @@
+import { useSeo } from '@/lib/seo';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, SearchX } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 export default function NotFound() {
+  useSeo({ title: 'Сторінку не знайдено', description: 'Такої сторінки не існує. Поверніться до каталогу смартфонів Мобі-Люкс.', noindex: true });
   return (
     <div className="min-h-[70vh] bg-zinc-50 flex items-center justify-center px-4 py-16">
       <div className="max-w-xl w-full bg-white border border-zinc-200 rounded-3xl shadow-sm p-10 text-center">

@@ -11,7 +11,8 @@ import { formatUAH } from '@/lib/currency';
 import { setFavoriteVariant } from '@/lib/favorites';
 import useFavorites from '@/hooks/useFavorites';
 import useCompare from '@/hooks/useCompare';
-import { buildProductJsonLd, useSeo } from '@/lib/seo';
+import { getColorLabel, normalizeColorToken } from '@/lib/colors';
+import { buildBreadcrumbJsonLd, buildProductJsonLd, useSeo } from '@/lib/seo';
 
 // Підписи характеристик і порядок їх показу (невідомі ключі йдуть в кінці)
 const SPEC_LABELS = {
@@ -89,12 +90,6 @@ function orderedSpecEntries(specs) {
     .sort(([a], [b]) => rank(a) - rank(b));
 }
 
-function normalizeColorToken(value) {
-  return String(value || '')
-    .toLowerCase()
-    .trim();
-}
-
 function normalizeVariantOption(value) {
   return String(value || '')
     .toLowerCase()
@@ -111,58 +106,6 @@ function normalizeVariantOption(value) {
 
 function isSameVariantOption(a, b) {
   return normalizeVariantOption(a) === normalizeVariantOption(b);
-}
-
-// Прості назви кольорів з 1С перекладаємо; фірмові ("awesome navy", "Light Green") лишаємо як є
-const COLOR_LABELS = {
-  black: 'Чорний',
-  white: 'Білий',
-  wight: 'Білий',
-  blue: 'Синій',
-  gray: 'Сірий',
-  grey: 'Сірий',
-  green: 'Зелений',
-  red: 'Червоний',
-  pink: 'Рожевий',
-  purple: 'Фіолетовий',
-  violet: 'Фіолетовий',
-  gold: 'Золотий',
-  silver: 'Сріблястий',
-  yellow: 'Жовтий',
-  orange: 'Помаранчевий',
-  mint: 'М’ятний',
-  'mint green': 'М’ятний',
-  graphite: 'Графітовий',
-  teal: 'Бірюзовий',
-  titanium: 'Титановий',
-  peach: 'Персиковий',
-  lilac: 'Бузковий',
-  lavender: 'Лавандовий',
-  lime: 'Лаймовий',
-  khaki: 'Хакі',
-  navy: 'Темно-синій',
-  charcoal: 'Графітовий',
-  iceblue: 'Блакитний',
-  'awesome navy': 'Темно-синій',
-  'awesome gray': 'Сірий',
-  'awesome charcoal': 'Графітовий',
-  'awesome lavender': 'Лавандовий',
-  'awesome lilac': 'Бузковий',
-  'awesome black': 'Чорний',
-  'awesome white': 'Білий',
-  'light green': 'Світло-зелений',
-  'light pink': 'Світло-рожевий',
-  'light blue': 'Світло-блакитний',
-  'black-red': 'Чорно-червоний',
-  'black-orange': 'Чорно-помаранчевий',
-  'black-green': 'Чорно-зелений',
-  'black-khaki': 'Чорно-хакі',
-};
-
-function getColorLabel(rawColor) {
-  const raw = String(rawColor || '').trim();
-  const token = normalizeColorToken(raw).replace(/\s*-\s*/g, '-');
-  return COLOR_LABELS[token] || raw;
 }
 
 function getColorSearchTokens(rawColor) {
@@ -403,7 +346,10 @@ export default function Product() {
     image: product ? (product.images?.[0] || product.image) : '',
     type: 'product',
     jsonLd: product
-      ? buildProductJsonLd(product, { rating: seoRating, ratingCount: seoRatingCount, inStock: product.stock > 0 && product.inStock !== false, price: seoPrice })
+      ? [
+        buildProductJsonLd(product, { rating: seoRating, ratingCount: seoRatingCount, inStock: product.stock > 0 && product.inStock !== false, price: seoPrice }),
+        buildBreadcrumbJsonLd([{ name: 'Головна', path: '/' }, { name: 'Каталог', path: '/shop' }, { name: product.name, path: window.location.pathname }]),
+      ]
       : null,
   });
 

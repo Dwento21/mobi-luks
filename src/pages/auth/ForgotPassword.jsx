@@ -1,3 +1,4 @@
+import { useSeo } from '@/lib/seo';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
@@ -14,6 +15,7 @@ function normalizeIdentifier(value) {
 }
 
 export default function ForgotPassword() {
+  useSeo({ title: 'Відновлення пароля', description: 'Відновлення пароля в магазині Мобі-Люкс.', noindex: true });
   const [identifier, setIdentifier] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [devToken, setDevToken] = useState('');

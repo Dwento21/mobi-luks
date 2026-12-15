@@ -64,9 +64,18 @@ const byIdAsc = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
  *  hiddenModelIds — BigInt-id усіх варіантів, крім одного на модель (для каталогу без фільтрів);
  *  hiddenColorIds — усі, крім одного на колір+пам'ять (коли діють фільтри за пам'яттю, ціною тощо).
  */
+let inflight = null;
+
 export async function loadVariantGroups(prisma) {
   if (Date.now() - cache.at < CACHE_TTL_MS) return cache;
+  // single-flight: паралельні запити після спливу кешу чекають одне читання БД
+  if (!inflight) {
+    inflight = buildVariantGroups(prisma).finally(() => { inflight = null; });
+  }
+  return inflight;
+}
 
+async function buildVariantGroups(prisma) {
   const rows = await prisma.product.findMany({
     where: { is_active: true },
     select: { id: true, slug: true, name: true, brand: true, colors: true, price: true, stock_quantity: true, image_url: true },

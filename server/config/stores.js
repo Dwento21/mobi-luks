@@ -4,10 +4,10 @@
  */
 
 export const PHYSICAL_STORES = [
-  { id: 'mobi-luks-1', name: 'Мобі Люкс 1', address: 'вул. мазепи 6' },
-  { id: 'mobi-luks-2', name: 'Мобі Люкс 2', address: 'вул. шевченка 41' },
-  { id: 'mobi-luks-rynok', name: 'Мобі Люкс', address: 'вул. ринкова 6' },
-  { id: 'oven-technics', name: 'Овен-Люкс', address: 'вул. шевченка 81' },
+  { id: 'mobi-luks-1', name: 'Мобі Люкс 1', address: 'вул. Мазепи 6' },
+  { id: 'mobi-luks-2', name: 'Мобі Люкс 2', address: 'вул. Шевченка 41' },
+  { id: 'mobi-luks-rynok', name: 'Мобі Люкс', address: 'вул. Ринкова 6' },
+  { id: 'oven-technics', name: 'Овен-Люкс', address: 'вул. Шевченка 81' },
 ];
 
 /**

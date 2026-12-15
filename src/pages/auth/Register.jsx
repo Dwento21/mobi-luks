@@ -1,3 +1,4 @@
+import { useSeo } from '@/lib/seo';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -9,6 +10,7 @@ import { useAuth } from '@/lib/AuthContext';
 import { normalizeUaPhone } from '@/lib/utils';
 
 export default function Register() {
+  useSeo({ title: 'Реєстрація', description: 'Реєстрація в магазині Мобі-Люкс.', noindex: true });
   const navigate = useNavigate();
   const { signUp } = useAuth();
   const [isLoading, setIsLoading] = useState(false);

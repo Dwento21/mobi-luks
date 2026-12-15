@@ -28,7 +28,7 @@ function generateOrderNumber() {
 
 function isNovaPoshtaMethod(methodValue) {
   const method = String(methodValue || '').toLowerCase();
-  return method.includes('nova') || method.includes('РЅРѕРІР°') || method.includes('novaposhta');
+  return method.includes('nova') || method.includes('нова') || method.includes('novaposhta');
 }
 
 function normalizeIdempotencyKey(value) {

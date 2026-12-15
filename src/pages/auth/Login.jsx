@@ -1,3 +1,4 @@
+import { useSeo } from '@/lib/seo';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -8,6 +9,7 @@ import { toast } from 'sonner';
 import { useAuth } from '@/lib/AuthContext';
 
 export default function Login() {
+  useSeo({ title: 'Вхід', description: 'Вхід в магазині Мобі-Люкс.', noindex: true });
   const navigate = useNavigate();
   const { signIn } = useAuth();
   const [isLoading, setIsLoading] = useState(false);

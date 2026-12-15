@@ -195,6 +195,55 @@ export function createOrderService({ prisma, resolvePromoConfig }) {
     });
   }
 
+  /**
+   * Повторює автоповернення коштів, яке не вдалося запустити одразу (оплата є, товару немає, запит до LiqPay впав).
+   * Стан зберігається в БД (pending_payments), тож перезапуск сервера нічого не губить.
+   * Після maxAttempts невдач один раз викликає onGiveUp — власник має повернути кошти вручну.
+   * Розрахований на один інстанс API (як і планувальник 1С).
+   */
+  async function retryStuckAutoRefunds({ minAgeMs = 5 * 60 * 1000, maxAttempts = 6, onGiveUp = null } = {}) {
+    const stuck = await prisma.pendingPayment.findMany({
+      where: {
+        order_id: null,
+        status: 'succeeded',
+        refund_status: REFUND_STATUS.PENDING,
+        updated_at: { lte: new Date(Date.now() - minAgeMs) },
+      },
+      orderBy: { updated_at: 'asc' },
+      take: 20,
+    });
+
+    const result = { retried: 0, succeeded: 0, gaveUp: 0 };
+    for (const pending of stuck) {
+      const failures = await prisma.paymentLog.count({ where: { pending_payment_id: pending.id, action: 'auto_refund_failed' } });
+      if (failures >= maxAttempts) continue;
+
+      result.retried += 1;
+      try {
+        await refundPendingPaymentWithoutOrder(pending, { reason: pending.refund_reason || '' });
+        result.succeeded += 1;
+      } catch (error) {
+        await recordPaymentLog({
+          pendingPaymentId: pending.id,
+          provider: ONLINE_PAYMENT_PROVIDER,
+          action: 'auto_refund_failed',
+          status: 'failed',
+          amount: pending.refund_amount,
+          transactionId: pending.transaction_id,
+          reason: String(error?.message || 'unknown').slice(0, 300),
+          message: `Спроба автоповернення №${failures + 1} не вдалася`,
+        }).catch(() => {});
+        // зсуваємо updated_at, щоб наступна спроба була не раніше ніж через minAgeMs
+        await prisma.pendingPayment.update({ where: { id: pending.id }, data: { refund_reason: pending.refund_reason } }).catch(() => {});
+        if (failures + 1 >= maxAttempts) {
+          result.gaveUp += 1;
+          if (typeof onGiveUp === 'function') await Promise.resolve(onGiveUp(pending)).catch(() => {});
+        }
+      }
+    }
+    return result;
+  }
+
   async function resolveSafeUserId(userId, tx = prisma) {
     if (!userId) return null;
 
@@ -240,7 +289,8 @@ export function createOrderService({ prisma, resolvePromoConfig }) {
     const normalizedDeliveryMethod = normalizeDeliveryMethodKey(deliveryMethodKey || deliveryMethod);
     const hasNpRefs = Boolean(shippingData.cityRef || shippingData.warehouseRef);
 
-    if (isNovaPoshtaMethod(deliveryMethod) || hasNpRefs) {
+    // Ключ методу нормалізується (порожній → novaposhta), тож перевірка не залежить від мови/кодування назви
+    if (normalizedDeliveryMethod === 'novaposhta' || isNovaPoshtaMethod(deliveryMethod) || hasNpRefs) {
       if (!shippingData.cityRef || !shippingData.warehouseRef || !shippingData.city || !shippingData.branch) {
         throw createHttpError('Nova Poshta delivery requires city and warehouse selection');
       }
@@ -366,6 +416,7 @@ export function createOrderService({ prisma, resolvePromoConfig }) {
     recordPaymentLog,
     validateDraftStockForFulfillment,
     refundPendingPaymentWithoutOrder,
+    retryStuckAutoRefunds,
     buildOrderDraftFromPayload,
     persistOrderFromDraft,
   };

@@ -21,7 +21,7 @@ import { formatUAH } from '@/lib/currency';
 import useFavorites from '@/hooks/useFavorites';
 import useCompare from '@/hooks/useCompare';
 import { getFilterOptionLabel } from '@/lib/filterConfig';
-import { useSeo } from '@/lib/seo';
+import { buildBreadcrumbJsonLd, useSeo } from '@/lib/seo';
 
 const SORT_OPTIONS = [
   { value: 'popular', label: 'За популярністю' },
@@ -231,6 +231,11 @@ export default function Shop({ isHomeCatalog = false }) {
     description: searchText
       ? `Результати пошуку «${searchText}» у магазині Мобі-Люкс.`
       : `${categoryDescription} Актуальні ціни та наявність у магазинах Мобі-Люкс.`,
+    // сторінки пошуку не індексуємо: нескінченна кількість комбінацій без унікального вмісту
+    noindex: Boolean(searchText),
+    jsonLd: activeCategory === 'all'
+      ? buildBreadcrumbJsonLd([{ name: 'Головна', path: '/' }, { name: 'Каталог', path: '/shop' }])
+      : buildBreadcrumbJsonLd([{ name: 'Головна', path: '/' }, { name: 'Каталог', path: '/shop' }, { name: categoryLabel, path: window.location.pathname }]),
   });
 
   // смартфони (і весь каталог) - бренд/пам'ять/RAM/5G/NFC; кнопкові телефони та решта - лише бренд
@@ -1103,7 +1108,7 @@ export default function Shop({ isHomeCatalog = false }) {
                                   toast.error(favError?.message || 'Не вдалося оновити обране');
                                 }
                               }}
-                              className={`w-10 h-10 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center ${
+                              className={`w-11 h-11 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center ${
                                 isFavorite(product.id)
                                   ? 'text-red-500 border-red-200 bg-red-50'
                                   : 'text-zinc-500 border-zinc-200 hover:text-red-500'

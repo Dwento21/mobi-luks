@@ -130,16 +130,24 @@ export function createOrderCancellationService({ notifyPickupOrderEvent, prisma,
     }
 
     const updatedOrder = await prisma.$transaction(async (tx) => {
+      // Атомарно «захоплюємо» право на повернення залишків: лише одна паралельна
+      // транзакція побачить stock_restored_at = null і отримає count = 1.
+      let restoreStock = false;
+      if (shouldRestoreStock) {
+        const claim = await tx.order.updateMany({
+          where: { id: order.id, stock_restored_at: null },
+          data: { stock_restored_at: new Date() },
+        });
+        restoreStock = claim.count === 1;
+      }
+
       const nextOrder = await tx.order.update({
         where: { id: order.id },
-        data: {
-          ...updatePayload,
-          ...(shouldRestoreStock ? { stock_restored_at: new Date() } : {}),
-        },
+        data: updatePayload,
         select: orderPaymentStateSelect,
       });
 
-      if (shouldRestoreStock) {
+      if (restoreStock) {
         await restoreProductStockForOrder(tx, order.id);
       }
 

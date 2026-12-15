@@ -58,7 +58,13 @@ async function deliverPasswordResetInstructions({ email, resetUrl }) {
   console.error('[auth] Лист для скидання пароля НЕ надіслано: не налаштовано SMTP_HOST / SMTP_USER / SMTP_PASS');
 }
 
-export function createAuthRouter({ prisma, requireAuth }) {
+let dummyPasswordHashPromise = null;
+function getDummyPasswordHash() {
+  if (!dummyPasswordHashPromise) dummyPasswordHashPromise = hashPassword(crypto.randomUUID());
+  return dummyPasswordHashPromise;
+}
+
+export function createAuthRouter({ prisma, requireAuth, optionalAuth }) {
   const router = express.Router();
 
   async function issuePasswordResetToken(userId) {
@@ -171,7 +177,12 @@ export function createAuthRouter({ prisma, requireAuth }) {
         include: { user: true },
       });
 
-      if (password.length > PASSWORD_MAX_LENGTH || !profile?.user || !(await verifyPassword(password, profile.user.password_hash))) {
+      // Перевірка пароля виконується завжди (для відсутнього акаунта — проти фіктивного хешу),
+      // щоб час відповіді не розкривав, чи існує такий телефон
+      const tooLong = password.length > PASSWORD_MAX_LENGTH;
+      const hashToCheck = profile?.user?.password_hash || await getDummyPasswordHash();
+      const passwordOk = !tooLong && await verifyPassword(password, hashToCheck);
+      if (!profile?.user || !passwordOk) {
         return res.status(401).json({ error: 'Invalid phone or password' });
       }
 
@@ -413,7 +424,15 @@ export function createAuthRouter({ prisma, requireAuth }) {
     }
   });
 
-  router.post('/api/auth/logout', requireCsrf, (_req, res) => {
+  // Вихід відкликає токен: token_version +1 робить недійсними всі раніше видані сесії (вихід на всіх пристроях)
+  router.post('/api/auth/logout', requireCsrf, optionalAuth, async (req, res) => {
+    try {
+      if (req.auth?.user?.id) {
+        await prisma.user.update({ where: { id: req.auth.user.id }, data: { token_version: { increment: 1 } } });
+      }
+    } catch (error) {
+      console.error('[server] logout token revoke error:', error);
+    }
     clearSessionCookies(res);
     return res.json({ ok: true });
   });

@@ -210,6 +210,12 @@ export default function Layout() {
 
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 font-sans text-zinc-900">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[100] focus:rounded-lg focus:bg-zinc-950 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Перейти до вмісту
+      </a>
       <div className="bg-zinc-900 text-zinc-300 text-xs py-2 px-4 hidden md:flex justify-between items-center">
         <div className="flex gap-4">
           <span className="flex items-center gap-1">
@@ -441,7 +447,7 @@ export default function Layout() {
                 </div>
               ) : null}
             </div>
-          <Button type="submit" className="hidden sm:inline-flex h-10 rounded-2xl bg-orange-500 hover:bg-orange-600 text-white shrink-0 shadow-sm shadow-orange-500/20">
+          <Button type="submit" className="hidden sm:inline-flex h-10 rounded-2xl bg-orange-500 hover:bg-orange-600 text-zinc-950 font-bold shrink-0 shadow-sm shadow-orange-500/20">
             Знайти
           </Button>
           </form>
@@ -449,7 +455,7 @@ export default function Layout() {
           <div className="flex items-center gap-1 md:gap-2 shrink-0 ml-auto">
             <Link to="/cart" aria-label={`Кошик, товарів: ${cartCount}`} className="relative min-h-11 min-w-11 p-2 hover:bg-zinc-100 rounded-lg transition-colors inline-flex items-center justify-center">
               <ShoppingCart className="w-5 h-5" />
-              <Badge className="absolute top-0 right-0 h-5 min-w-5 px-1 flex items-center justify-center p-0 bg-orange-500 hover:bg-orange-600">
+              <Badge className="absolute top-0 right-0 h-5 min-w-5 px-1 flex items-center justify-center p-0 bg-orange-500 hover:bg-orange-600 text-zinc-950 font-bold">
                 {cartCount}
               </Badge>
             </Link>
@@ -520,7 +526,7 @@ export default function Layout() {
         </div>
       </header>
 
-      <main className="flex-1 flex flex-col">
+      <main id="main-content" tabIndex={-1} className="flex-1 flex flex-col outline-none">
         <Outlet />
       </main>
 

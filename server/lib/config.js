@@ -54,8 +54,18 @@ const statusWhitelist = new Set([
 const resetTokenTtlMinutes = Number(process.env.PASSWORD_RESET_TTL_MINUTES || 30);
 const emailRegex = /^\S+@\S+\.\S+$/;
 const isProduction = process.env.NODE_ENV === 'production';
-if (isProduction && !process.env.SITE_URL) {
-  console.warn('[config] SITE_URL не задано: sitemap.xml і robots.txt міститимуть адресу localhost');
+if (isProduction) {
+  // У production не стартуємо з конфігом, що ламає SEO або безпеку сесій.
+  const siteUrl = String(process.env.SITE_URL || '').trim();
+  if (!siteUrl || /localhost|127\.0\.0\.1|\[::1\]/i.test(siteUrl)) {
+    console.error('[config] SITE_URL має бути публічною адресою сайту (не localhost): sitemap, robots і canonical залежать від неї');
+    process.exit(1);
+  }
+  const secret = String(jwtSecret || '');
+  if (secret && (secret.length < 32 || /replace-with|change-?me|your-?secret/i.test(secret))) {
+    console.error('[config] JWT_SECRET занадто слабкий: потрібно щонайменше 32 випадкові символи, не плейсхолдер з .env.example');
+    process.exit(1);
+  }
 }
 // Діагностика скидання пароля (токен у відповіді API / посилання в консолі). Лише явно і лише поза production.
 const debugPasswordResetEnabled = !isProduction && String(process.env.ENABLE_DEBUG_RESET || '').trim().toLowerCase() === 'true';

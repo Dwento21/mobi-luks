@@ -1,4 +1,6 @@
+import { useSeo } from '@/lib/seo';
 export default function Terms() {
+  useSeo({ title: 'Умови використання', description: 'Умови використання сайту, оформлення замовлення, оплати, доставки, обміну та повернення в магазині Мобі-Люкс.' });
   return (
     <div className="bg-zinc-50 min-h-screen py-10">
       <div className="container mx-auto px-4 max-w-4xl">

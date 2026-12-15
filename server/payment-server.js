@@ -1,4 +1,6 @@
 import express from 'express';
+import compression from 'compression';
+import { fileURLToPath } from 'node:url';
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
@@ -15,6 +17,7 @@ import { createOrderService } from './lib/order-service.js';
 import { createOrderCancellationService } from './lib/order-cancellation.js';
 import { createAuthGuards, requireAdmin, requireOneCApi } from './lib/auth-guards.js';
 import { createSystemRouter } from './routes/system.js';
+import { createSpaRouter } from './routes/spa.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createSiteRouter } from './routes/site.js';
 import { createProductsRouter } from './routes/products.js';
@@ -59,6 +62,7 @@ if (isProduction && !trustProxy) {
   console.warn('[server] TRUST_PROXY не задано: за reverse-proxy усі клієнти матимуть одну IP-адресу для rate-limit. Задайте TRUST_PROXY=1 для nginx.');
 }
 app.use(securityHeaders());
+app.use(compression()); // gzip для HTML/JS/CSS/JSON (відповіді менше 1 кБ не стискаються)
 
 
 app.use((req, res, next) => {
@@ -93,13 +97,14 @@ const {
   savePromotionsSettings,
   resolvePromoConfig,
 } = createSiteSettingsService({ prisma });
-const { notifyPickupOrderEvent } = createTelegramService({ prisma });
+const { notifyPickupOrderEvent, notifyAdmin } = createTelegramService({ prisma });
 const { requireAuth, optionalAuth } = createAuthGuards({ prisma });
 const { ensurePhysicalStoresSeeded, syncInventoryFromOneC } = createInventoryService({ prisma });
 const {
   recordPaymentLog,
   validateDraftStockForFulfillment,
   refundPendingPaymentWithoutOrder,
+  retryStuckAutoRefunds,
   buildOrderDraftFromPayload,
   persistOrderFromDraft,
 } = createOrderService({ prisma, resolvePromoConfig });
@@ -122,7 +127,7 @@ app.use(express.urlencoded({ extended: false, limit: '100kb' }));
 
 // --- Маршрути. Усередині роутерів порядок збережено; між роутерами шляхи не перетинаються. ---
 app.use(createSystemRouter({ prisma }));
-app.use(createAuthRouter({ prisma, requireAuth }));
+app.use(createAuthRouter({ prisma, requireAuth, optionalAuth }));
 app.use(createSiteRouter({ getHomePageSettings, prisma, resolvePromoConfig }));
 app.use(createProductsRouter({ ensurePhysicalStoresSeeded, prisma }));
 app.use(createStoresRouter({ ensurePhysicalStoresSeeded, prisma }));
@@ -170,6 +175,18 @@ app.use(createNovaPoshtaRouter());
 // Невідомий /api/... -> JSON 404 (а не HTML-сторінка «Cannot GET»)
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
+// Зібраний фронтенд із серверним SEO (лише production або SERVE_FRONTEND=1; у розробці — Vite)
+if (isProduction || process.env.SERVE_FRONTEND === '1') {
+  const distDir = fileURLToPath(new URL('../dist', import.meta.url));
+  const spaRouter = createSpaRouter({
+    prisma,
+    distDir,
+    siteUrl: process.env.SITE_URL || `http://localhost:${serverPort}`,
+  });
+  if (spaRouter) app.use(spaRouter);
+  else console.warn('[spa] dist/index.html не знайдено: виконайте npm run build, фронтенд не віддається');
+}
+
 // Єдиний обробник помилок: JSON замість HTML зі stack trace (завеликий або зіпсований JSON тощо)
 app.use((error, _req, res, _next) => {
   if (error?.type === 'entity.too.large') return res.status(413).json({ error: 'Запит завеликий' });
@@ -208,6 +225,14 @@ async function startServer() {
       console.error('[archive] Scheduled archive sync failed:', error);
     });
   }, 6 * 60 * 60 * 1000);
+
+  // Повтор автоповернень, що не вдалися одразу; після вичерпання спроб — сповіщення власнику в Telegram
+  const runRefundRetries = () => retryStuckAutoRefunds({
+    onGiveUp: (pending) => notifyAdmin(`⚠️ Не вдалося автоматично повернути кошти за оплату ${pending.order_number} (${pending.total_amount} грн). Поверніть вручну в кабінеті LiqPay.`),
+  }).then((result) => {
+    if (result.retried) console.log('[refund-retry]', result);
+  }).catch((error) => console.error('[refund-retry] failed:', error));
+  setInterval(runRefundRetries, 5 * 60 * 1000);
 
   app.listen(serverPort, () => {
     console.log(`[server] Running on http://localhost:${serverPort}`);

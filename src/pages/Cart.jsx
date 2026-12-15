@@ -1,6 +1,7 @@
+import { useSeo } from '@/lib/seo';
+import { getColorLabel } from '@/lib/colors';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'motion/react';
 import {
   Trash2,
   Plus,
@@ -36,6 +37,7 @@ function resolveItemLimit(item) {
 }
 
 export default function Cart() {
+  useSeo({ title: 'Кошик', description: 'Ваш кошик у магазині Мобі-Люкс.', noindex: true });
   const location = useLocation();
   const navigate = useNavigate();
   const initialPromo = getAppliedPromo();
@@ -246,18 +248,12 @@ export default function Cart() {
               </div>
 
               <ul className="divide-y divide-zinc-100">
-                <AnimatePresence initial={false}>
                   {cartItems.map((item) => {
                     const maxQuantity = resolveItemLimit(item);
 
                     return (
-                      <motion.li
+                      <li
                         key={item.id}
-                        layout
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: 'auto' }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={{ duration: 0.3 }}
                         className="p-4 sm:p-6"
                       >
                         <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
@@ -270,7 +266,7 @@ export default function Cart() {
                                 {item.name}
                               </Link>
                               <div className="text-sm text-zinc-500 flex flex-wrap gap-x-3 gap-y-1">
-                                {item.color ? <span>Колір: {item.color}</span> : null}
+                                {item.color ? <span>Колір: {getColorLabel(item.color)}</span> : null}
                                 {item.storage ? <span>Пам'ять: {item.storage}</span> : null}
                               </div>
                               <div className="sm:hidden font-bold text-zinc-900 mt-2">{formatUAH(item.price)}</div>
@@ -319,10 +315,9 @@ export default function Cart() {
                             </button>
                           </div>
                         </div>
-                      </motion.li>
+                      </li>
                     );
                   })}
-                </AnimatePresence>
               </ul>
             </div>
 

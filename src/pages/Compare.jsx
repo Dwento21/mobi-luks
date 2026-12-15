@@ -1,3 +1,5 @@
+import { useSeo } from '@/lib/seo';
+import { getColorLabel } from '@/lib/colors';
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Scale, ShoppingCart, Trash2, X } from 'lucide-react';
@@ -27,6 +29,16 @@ function formatSpecKey(key) {
     type: 'Тип',
     power: 'Потужність',
     connection: 'Підключення',
+    storage: "Вбудована пам'ять",
+    sim: 'SIM',
+    usb: 'Роз’єм USB',
+    wifi: 'Wi-Fi',
+    bluetooth: 'Bluetooth',
+    network: 'Мережі',
+    weight: 'Вага',
+    dimensions: 'Розміри, мм',
+    protection: 'Захист',
+    biometrics: 'Біометрія',
   };
 
   return map[key] || key;
@@ -44,16 +56,26 @@ function formatCategoryLabel(category) {
   return value;
 }
 
+// Найважливіші для вибору смартфона характеристики показуємо першими
+const SPEC_PRIORITY = [
+  'screen', 'resolution', 'display_type', 'refresh_rate', 'processor', 'ram', 'storage', 'camera', 'battery',
+  'fast_charging', 'nfc', 'fiveg', 'os', 'sim', 'wifi', 'bluetooth', 'usb', 'weight', 'protection', 'year',
+];
+
 function getSpecKeys(items) {
   const keys = new Set();
   items.forEach((item) => {
     Object.keys(item.specs || {})
-      .filter((key) => key !== 'variants')
-      .slice(0, 8)
+      .filter((key) => key !== 'variants' && key !== 'model')
       .forEach((key) => keys.add(key));
   });
 
-  return Array.from(keys).slice(0, 8);
+  const rank = (key) => {
+    const index = SPEC_PRIORITY.indexOf(key);
+    return index === -1 ? SPEC_PRIORITY.length : index;
+  };
+
+  return Array.from(keys).sort((a, b) => rank(a) - rank(b)).slice(0, 16);
 }
 
 function CompareProductCard({ item, onRemove }) {
@@ -112,6 +134,7 @@ function CompareProductCard({ item, onRemove }) {
 }
 
 export default function Compare() {
+  useSeo({ title: 'Порівняння товарів', description: 'Порівняйте характеристики та ціни смартфонів у магазині Мобі-Люкс.', noindex: true });
   const { compareItems, clearCompare, removeFromCompare } = useCompare();
 
   const groupedItems = useMemo(() => {
@@ -186,7 +209,7 @@ export default function Compare() {
                 {[
                   ['Ціна', (item) => <span className="font-semibold text-zinc-900">{formatUAH(item.price)}</span>],
                   ['Наявність', (item) => (item.inStock && item.stock > 0 ? `В наявності (${item.stock})` : 'Немає в наявності')],
-                  ['Кольори', (item) => (item.colors?.length ? item.colors.join(', ') : '-')],
+                  ['Кольори', (item) => (item.colors?.length ? item.colors.map(getColorLabel).join(', ') : '-')],
                   ["Пам'ять", (item) => (item.storage?.length ? item.storage.join(', ') : '-')],
                   ...group.specKeys.map((key) => [formatSpecKey(key), (item) => (item.specs?.[key] != null ? String(item.specs[key]) : '-')]),
                 ].map(([label, getValue]) => (

@@ -1,3 +1,4 @@
+import { useSeo } from '@/lib/seo';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Heart, ShoppingCart, Trash2 } from 'lucide-react';
@@ -38,6 +39,7 @@ function applyPreferredVariant(product) {
 }
 
 export default function Favorites() {
+  useSeo({ title: 'Обране', description: 'Ваші обрані товари в магазині Мобі-Люкс.', noindex: true });
   const { user } = useAuth();
   const { favoriteIds, isFavorite, toggleFavorite, isAuthorized } = useFavorites();
   const [isLoading, setIsLoading] = useState(true);

@@ -1,3 +1,4 @@
+import { useSeo } from '@/lib/seo';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, Home, Loader2, Package } from 'lucide-react';
@@ -37,11 +38,13 @@ function buildFallbackOrderInfo(locationState, pendingPayment) {
     orderId: locationState?.orderId || pendingPayment?.orderId || 'ML-UNKNOWN',
     paymentMethod: locationState?.paymentMethod || pendingPayment?.paymentMethod || 'Онлайн-оплата',
     deliveryMethod: locationState?.deliveryMethod || pendingPayment?.deliveryMethod || 'Доставка',
+    deliveryPlace: locationState?.deliveryPlace || '',
     date: locationState?.date || pendingPayment?.date || new Date().toISOString(),
   };
 }
 
 export default function OrderSuccess() {
+  useSeo({ title: 'Замовлення оформлено', description: 'Дякуємо за замовлення в Мобі-Люкс.', noindex: true });
   const location = useLocation();
   const navigate = useNavigate();
   const pendingPayment = useMemo(() => readPendingPayment(), []);
@@ -195,6 +198,12 @@ export default function OrderSuccess() {
               <span className="text-zinc-500">Доставка:</span>
               <span className="font-medium text-zinc-900">{orderInfo.deliveryMethod}</span>
             </div>
+            {orderInfo.deliveryPlace ? (
+              <div className="flex justify-between gap-4">
+                <span className="text-zinc-500">Куди:</span>
+                <span className="font-medium text-zinc-900 text-right">{orderInfo.deliveryPlace}</span>
+              </div>
+            ) : null}
           </div>
         </div>
 

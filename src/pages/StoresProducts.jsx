@@ -1,3 +1,4 @@
+import { useSeo } from '@/lib/seo';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Loader2, PackageCheck, ShoppingCart, Smartphone, Store } from 'lucide-react';
@@ -25,6 +26,7 @@ function hasRealImage(product) {
 }
 
 export default function StoresProducts() {
+  useSeo({ title: 'Телефони в наявності в магазинах Городенки', description: 'Перегляньте, які смартфони є в наявності в кожному магазині Мобі-Люкс у Городенці, і заберіть замовлення без очікування.' });
   const [stores, setStores] = useState([]);
   const [totalInStores, setTotalInStores] = useState(null);
   const [selectedStoreId, setSelectedStoreId] = useState(ALL_STORES);
