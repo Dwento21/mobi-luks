@@ -70,6 +70,9 @@ model Product {
   @@index([is_active], map: "idx_products_is_active")
   @@index([is_active, category], map: "idx_products_active_category")
   @@index([is_active, price], map: "idx_products_active_price")
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_products_name_trgm")
+  @@index([brand(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_products_brand_trgm")
+  @@index([category(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_products_category_trgm")
   @@map("products")
 }
 

@@ -3,6 +3,7 @@
  */
 import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
+import { buildSearchWhere } from '../lib/search.js';
 import { getCategoryAliasCandidates, normalizeCategoryCollection } from '../../lib/category.js';
 import { annotateProducts, loadVariantGroups, productVariants } from '../variant-groups.js';
 import { jsonSafe } from '../lib/common.js';
@@ -157,19 +158,9 @@ export function createProductsRouter({ ensurePhysicalStoresSeeded, prisma }) {
         if (priceTo != null) where.price.lte = priceTo;
       }
 
-      if (search) {
-        where.AND = [
-          ...(where.AND || []),
-          {
-            OR: [
-              { name: { contains: search, mode: 'insensitive' } },
-              { category: { contains: search, mode: 'insensitive' } },
-              { brand: { contains: search, mode: 'insensitive' } },
-              { description: { contains: search, mode: 'insensitive' } },
-            ],
-          },
-        ];
-      }
+      // Пошук: слова запиту I-ом, синоніми (самсунг -> samsung); опис не шукаємо (шум і повільно)
+      const searchWhere = search ? buildSearchWhere(search) : null;
+      if (searchWhere) where.AND = [...(where.AND || []), ...searchWhere.AND];
 
       if (!advancedFiltersApplied) {
         const [total, products] = await Promise.all([
