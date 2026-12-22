@@ -53,7 +53,12 @@ function describeProduct(groups, item) {
   let category = ONEC_ROOT_GROUP_TO_CATEGORY[root.toLowerCase()] || root || 'other';
   // у 1С смартфони й кнопкові телефони в одній групі "Телефони": на сайті це дві категорії
   if (category === 'Смартфони') category = classifyPhoneCategory(item.name);
-  const brand = meaningful[1]?.name || null;
+  let brand = meaningful[1]?.name || null;
+  // аксесуари розбиваємо на категорії за підгрупами 1С (чохли, скло, навушники тощо), а не одним кошиком
+  if (root.toLowerCase() === 'аксесуари' && meaningful[1]?.name) {
+    category = meaningful[1].name;
+    brand = meaningful[2]?.name || null;
+  }
   return {
     ref: item.id,
     sku: item.code || item.article || null,
