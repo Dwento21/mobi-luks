@@ -613,6 +613,11 @@ export default function Layout() {
                   Політика конфіденційності
                 </Link>
               </li>
+              <li>
+                <Link to="/cookies" className="hover:text-white transition-colors">
+                  Cookies
+                </Link>
+              </li>
             </ul>
           </div>
           <div>

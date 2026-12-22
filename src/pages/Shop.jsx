@@ -128,10 +128,47 @@ function getCategoryDescription(category) {
   return `Добірка товарів у категорії "${formatCategoryLabel(category)}".`;
 }
 
+const URL_FILTER_KEYS = ['brand', 'storage', 'ram', 'fiveG', 'nfc'];
+
+function readCatalogUrlState(params) {
+  const sortValue = (params.get('sort') || '').trim();
+  const filters = {};
+  URL_FILTER_KEYS.forEach((key) => {
+    const values = params.getAll(key).map((value) => value.trim()).filter(Boolean);
+    if (values.length) filters[key] = values;
+  });
+  return {
+    sort: SORT_OPTIONS.some((option) => option.value === sortValue) ? sortValue : 'popular',
+    inStock: params.get('stock') === '1',
+    filters,
+  };
+}
+
+/** Стан каталогу як рядок: за ним порівнюємо адресу й стан, щоб не зациклити синхронізацію. */
+function serializeCatalogUrlState(sort, inStock, filters) {
+  const parts = [`sort=${sort}`, `stock=${inStock ? 1 : 0}`];
+  URL_FILTER_KEYS.forEach((key) => {
+    const values = Array.isArray(filters?.[key]) ? [...filters[key]].sort() : [];
+    if (values.length) parts.push(`${key}=${values.join('|')}`);
+  });
+  return parts.join('&');
+}
+
+function applyCatalogUrlState(current, sort, inStock, filters) {
+  const next = new URLSearchParams(current);
+  ['sort', 'stock', ...URL_FILTER_KEYS].forEach((key) => next.delete(key));
+  if (sort && sort !== 'popular') next.set('sort', sort);
+  if (inStock) next.set('stock', '1');
+  URL_FILTER_KEYS.forEach((key) => {
+    (Array.isArray(filters?.[key]) ? filters[key] : []).forEach((value) => next.append(key, value));
+  });
+  return next;
+}
+
 export default function Shop({ isHomeCatalog = false }) {
   const navigate = useNavigate();
   const { category: routeCategory } = useParams();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const searchText = (searchParams.get('q') || '').trim();
   const queryCategory = (searchParams.get('category') || '').trim();
   const activeCategory = String(routeCategory || queryCategory || 'all').trim() || 'all';
@@ -150,12 +187,11 @@ export default function Shop({ isHomeCatalog = false }) {
   const [catalogRefreshKey, setCatalogRefreshKey] = useState(0);
 
   // початкові значення з адреси (посилання з головної: ?brand=Samsung, ?sort=price-asc)
-  const urlBrand = (searchParams.get('brand') || '').trim();
-  const urlSort = (searchParams.get('sort') || '').trim();
-  const initialSort = SORT_OPTIONS.some((option) => option.value === urlSort) ? urlSort : 'popular';
-  const initialFilters = urlBrand ? { brand: [urlBrand] } : {};
+  const urlState = readCatalogUrlState(searchParams);
+  const initialSort = urlState.sort;
+  const initialFilters = urlState.filters;
   const [sortBy, setSortBy] = useState(initialSort);
-  const [inStockOnly, setInStockOnly] = useState(false);
+  const [inStockOnly, setInStockOnly] = useState(urlState.inStock);
   const [selectedFilters, setSelectedFilters] = useState(initialFilters);
   const [activeFilterGroup, setActiveFilterGroup] = useState('');
   const [collapsedFilters, setCollapsedFilters] = useState({});
@@ -278,7 +314,7 @@ export default function Shop({ isHomeCatalog = false }) {
 
   useEffect(() => {
     setSelectedFilters(initialFilters);
-    setInStockOnly(false);
+    setInStockOnly(urlState.inStock);
     setSortBy(initialSort);
     setPage(1);
     setAppendPage(false);
@@ -295,6 +331,25 @@ export default function Shop({ isHomeCatalog = false }) {
       to: '0',
     });
   }, [activeCategory, searchText, catalogRefreshKey]);
+
+  // Сортування, «в наявності» та фільтри живуть в адресі (?sort=…&stock=1&brand=…): посилання можна надіслати,
+  // «Назад» і оновлення сторінки не гублять вибір. Дві ефекти порівнюють стан і адресу й не зациклюються.
+  const urlKey = serializeCatalogUrlState(urlState.sort, urlState.inStock, urlState.filters);
+  const stateKey = serializeCatalogUrlState(sortBy, inStockOnly, selectedFilters);
+
+  useEffect(() => {
+    if (urlKey === stateKey) return;
+    setSortBy(urlState.sort);
+    setInStockOnly(urlState.inStock);
+    setSelectedFilters(urlState.filters);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- реагуємо лише на зміну адреси
+  }, [urlKey]);
+
+  useEffect(() => {
+    if (urlKey === stateKey) return;
+    setSearchParams((current) => applyCatalogUrlState(current, sortBy, inStockOnly, selectedFilters), { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- реагуємо лише на зміну стану
+  }, [stateKey]);
 
   useEffect(() => {
     setAppendPage(false);

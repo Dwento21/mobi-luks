@@ -175,6 +175,10 @@ app.use(createNovaPoshtaRouter());
 // Невідомий /api/... -> JSON 404 (а не HTML-сторінка «Cannot GET»)
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
+// Завантажені фото товарів: окрема роздача з живої public/uploads, а не з dist/
+// (dist/uploads — лише знімок на момент збірки, нові фото туди не потрапляють).
+app.use('/uploads', express.static(fileURLToPath(new URL('../public/uploads', import.meta.url))));
+
 // Зібраний фронтенд із серверним SEO (лише production або SERVE_FRONTEND=1; у розробці — Vite)
 if (isProduction || process.env.SERVE_FRONTEND === '1') {
   const distDir = fileURLToPath(new URL('../dist', import.meta.url));

@@ -13,7 +13,7 @@ import {
 } from '../lib/order-status.js';
 import { jsonSafe } from '../lib/common.js';
 import { requireCsrf } from '../lib/security.js';
-import { orderRateLimiter } from '../lib/rate-limit.js';
+import { orderRateLimiter, orderStatusRateLimiter } from '../lib/rate-limit.js';
 import { getDeliveryCost, normalizeDeliveryMethodKey } from '../../lib/commerce.js';
 import {
   buildIdempotentOrderNumber,
@@ -136,7 +136,7 @@ export function createOrdersRouter({ applyOrderCancellationFlow, buildOrderDraft
     }
   });
 
-  router.get('/api/orders/status/:orderNumber', async (req, res) => {
+  router.get('/api/orders/status/:orderNumber', orderStatusRateLimiter, async (req, res) => {
     try {
       const orderNumber = String(req.params.orderNumber || '').trim();
       if (!orderNumber) {

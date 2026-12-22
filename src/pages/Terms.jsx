@@ -53,6 +53,22 @@ export default function Terms() {
                 на сайті.
               </p>
             </section>
+
+            <section>
+              <h2 className="text-xl font-semibold text-zinc-900 mb-2">6. Реквізити продавця</h2>
+              <p className="mb-3">
+                Інтернет-магазин Мобі-Люкс належить та керується:
+              </p>
+              <ul className="space-y-1 marker:text-zinc-400">
+                <li><span className="text-zinc-500">Повне найменування:</span> Фізична особа-підприємець Семенюк Данило Віталійович</li>
+                <li><span className="text-zinc-500">Юридична адреса:</span> Україна, 78103, Івано-Франківська обл., Коломийський р-н, м. Городенка, вул. Станіславська, буд. 23, кв. 24</li>
+                <li><span className="text-zinc-500">Поштова (фактична) адреса:</span> та сама, що й юридична</li>
+                <li><span className="text-zinc-500">РНОКПП:</span> 3882707415</li>
+                <li><span className="text-zinc-500">Банківські реквізити:</span> IBAN UA603052990000026002005523691, АТ КБ «ПриватБанк», МФО 305299</li>
+                <li><span className="text-zinc-500">Телефон:</span> +38 (097) 530-55-11, +38 (099) 210-00-04</li>
+                <li><span className="text-zinc-500">E-mail:</span> semeniuk2104@gmail.com</li>
+              </ul>
+            </section>
           </div>
         </div>
       </div>

@@ -27,6 +27,7 @@ const Favorites = lazy(() => import('./pages/Favorites'));
 const Compare = lazy(() => import('./pages/Compare'));
 const Terms = lazy(() => import('./pages/Terms'));
 const Privacy = lazy(() => import('./pages/Privacy'));
+const Cookies = lazy(() => import('./pages/Cookies'));
 
 // Auth & Account
 const Login = lazy(() => import('./pages/auth/Login'));
@@ -82,6 +83,7 @@ export default function App() {
               <Route path="contacts" element={<Info page="contacts" />} />
               <Route path="terms" element={<Terms />} />
               <Route path="privacy" element={<Privacy />} />
+              <Route path="cookies" element={<Cookies />} />
 
               {/* Auth */}
               <Route path="login" element={<Login />} />

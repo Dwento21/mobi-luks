@@ -22,7 +22,9 @@ import { serializeCartItems } from './cart.js';
 function generateOrderNumber() {
   const now = new Date();
   const datePart = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-  const randomPart = Math.floor(1000 + Math.random() * 9000);
+  // 7 цифр, крипто-стійкий генератор: 9 000 000 варіантів на день (було 9 000 — number/status
+  // перевіряється публічно без входу, тож короткий номер можна було перебрати за секунди)
+  const randomPart = crypto.randomInt(1_000_000, 10_000_000);
   return `ML-${datePart}-${randomPart}`;
 }
 

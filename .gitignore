@@ -15,6 +15,12 @@ coverage/
 # Files received from 1C exchange
 /storage/
 
+# Database backups (містять персональні дані клієнтів, хеші паролів)
+/backups/
+
+# Архіви старих замовлень (персональні дані клієнтів)
+/outputs/
+
 # Uploaded product photos (large, served from disk/CDN in production)
 /public/uploads/*
 !/public/uploads/products/

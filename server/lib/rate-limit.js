@@ -47,7 +47,24 @@ function createRateLimiter({ windowMs, max, label, keyFn = null }) {
 
 const loginRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, label: 'login' });
 const registerRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 5, label: 'register' });
+// Надсилання коду на конкретний email: окремий ліміт, щоб не закидати листами чужу поштову скриньку
+const registerTargetRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  label: 'register-target',
+  keyFn: (req) => String(req.body?.email || '').trim().toLowerCase().slice(0, 200),
+});
+// Введення коду підтвердження: ліміт і по IP, і окремо на email, щоб не можна було перебирати код
+const registerVerifyRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20, label: 'register-verify' });
+const registerVerifyTargetRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  label: 'register-verify-target',
+  keyFn: (req) => String(req.body?.email || '').trim().toLowerCase().slice(0, 200),
+});
 const orderRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20, label: 'order' });
+// Публічна перевірка статусу за номером замовлення (без входу) — ліміт, щоб номер не можна було перебирати
+const orderStatusRateLimiter = createRateLimiter({ windowMs: 5 * 60 * 1000, max: 30, label: 'order-status' });
 const paymentSessionRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20, label: 'payment-session' });
 
 // Скидання пароля: ліміт по IP, плюс окремий ліміт на конкретний акаунт, щоб не засипати власника листами.
@@ -79,7 +96,11 @@ const reviewSubmitRateLimit = createRateLimiter({ windowMs: 60 * 60 * 1000, max:
 export {
   loginRateLimiter,
   registerRateLimiter,
+  registerTargetRateLimiter,
+  registerVerifyRateLimiter,
+  registerVerifyTargetRateLimiter,
   orderRateLimiter,
+  orderStatusRateLimiter,
   paymentSessionRateLimiter,
   forgotPasswordRateLimiter,
   forgotPasswordTargetRateLimiter,

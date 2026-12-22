@@ -13,6 +13,7 @@ const AuthContext = createContext({
   applyAuthPayload: () => {},
   signIn: async () => null,
   signUp: async () => null,
+  confirmSignUp: async () => null,
   signOut: async () => {},
   isLoading: true,
 });
@@ -107,10 +108,19 @@ export const AuthProvider = ({ children }) => {
     return payload;
   };
 
+  // Крок 1: сервер перевіряє дані й надсилає код на email. Акаунт ще не створено, тому сесію не чіпаємо.
   const signUp = async ({ firstName, lastName, email, phone, password }) => {
-    const payload = await authFetch('/api/auth/register', {
+    return authFetch('/api/auth/register', {
       method: 'POST',
       body: { firstName, lastName, email, phone, password },
+    });
+  };
+
+  // Крок 2: підтвердження коду з email — лише тут з'являється акаунт і сесія.
+  const confirmSignUp = async ({ email, code }) => {
+    const payload = await authFetch('/api/auth/register/verify', {
+      method: 'POST',
+      body: { email, code },
     });
     applyAuthPayload(payload);
     return payload;
@@ -128,7 +138,7 @@ export const AuthProvider = ({ children }) => {
   const isAdmin = useMemo(() => profile?.is_admin === true, [profile]);
 
   return (
-    <AuthContext.Provider value={{ session, user, profile, isAdmin, signIn, signUp, signOut, isLoading, refreshSession, applyAuthPayload }}>
+    <AuthContext.Provider value={{ session, user, profile, isAdmin, signIn, signUp, confirmSignUp, signOut, isLoading, refreshSession, applyAuthPayload }}>
       {children}
     </AuthContext.Provider>
   );

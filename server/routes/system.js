@@ -41,7 +41,7 @@ export function createSystemRouter({ prisma }) {
   });
 
   const SITEMAP_CHUNK = 5000; // ліміт протоколу 50 000; беремо менше, щоб відповідь була швидкою
-  const staticPaths = ['/', '/shop', '/shop/smartphones', '/shop/phones', '/stores-products', '/delivery', '/returns', '/contacts', '/about', '/terms', '/privacy'];
+  const staticPaths = ['/', '/shop', '/shop/smartphones', '/shop/phones', '/stores-products', '/delivery', '/returns', '/contacts', '/about', '/terms', '/privacy', '/cookies'];
   const renderUrlset = (urls) => {
     const body = urls
       .map((url) => `  <url><loc>${xmlEscape(url.loc)}</loc>${url.lastmod ? `<lastmod>${url.lastmod}</lastmod>` : ''}</url>`)

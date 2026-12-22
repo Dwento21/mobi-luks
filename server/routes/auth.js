@@ -4,13 +4,22 @@
 import { publicErrorMessage } from '../lib/common.js';
 import express from 'express';
 import crypto from 'node:crypto';
-import { frontendUrl, jwtSecret, resetTokenTtlMinutes, emailRegex, debugPasswordResetEnabled } from '../lib/config.js';
+import {
+  frontendUrl,
+  jwtSecret,
+  resetTokenTtlMinutes,
+  registrationCodeTtlMinutes,
+  emailRegex,
+  debugPasswordResetEnabled,
+  debugRegistrationCodeEnabled,
+} from '../lib/config.js';
 import {
   normalizeEmail,
   normalizePhone,
   isLikelyEmail,
   isLikelyPhone,
   hashResetToken,
+  createNumericCode,
   jsonSafe,
 } from '../lib/common.js';
 import {
@@ -26,11 +35,14 @@ import {
 import {
   loginRateLimiter,
   registerRateLimiter,
+  registerTargetRateLimiter,
+  registerVerifyRateLimiter,
+  registerVerifyTargetRateLimiter,
   forgotPasswordRateLimiter,
   forgotPasswordTargetRateLimiter,
   resetPasswordRateLimiter,
 } from '../lib/rate-limit.js';
-import { isMailConfigured, sendPasswordResetEmail } from '../lib/mailer.js';
+import { isMailConfigured, sendPasswordResetEmail, sendRegistrationCodeEmail } from '../lib/mailer.js';
 
 /**
  * Надсилає посилання для скидання пароля на email акаунта (і для запиту за email, і за телефоном —
@@ -56,6 +68,21 @@ async function deliverPasswordResetInstructions({ email, resetUrl }) {
     return;
   }
   console.error('[auth] Лист для скидання пароля НЕ надіслано: не налаштовано SMTP_HOST / SMTP_USER / SMTP_PASS');
+}
+
+const REGISTRATION_CODE_MAX_ATTEMPTS = 5;
+
+async function deliverRegistrationCode({ email, code }) {
+  if (isMailConfigured()) {
+    await sendRegistrationCodeEmail({ to: email, code, ttlMinutes: registrationCodeTtlMinutes });
+    return;
+  }
+
+  if (debugRegistrationCodeEnabled) {
+    console.log(`[auth] SMTP не налаштовано (ENABLE_DEBUG_REGISTER=true). Код підтвердження для ${email}: ${code}`);
+    return;
+  }
+  console.error('[auth] Код підтвердження НЕ надіслано: не налаштовано SMTP_HOST / SMTP_USER / SMTP_PASS');
 }
 
 let dummyPasswordHashPromise = null;
@@ -101,7 +128,9 @@ export function createAuthRouter({ prisma, requireAuth, optionalAuth }) {
     throw new Error('Failed to generate password reset token');
   }
 
-  router.post('/api/auth/register', registerRateLimiter, async (req, res) => {
+  // Крок 1: перевіряємо дані, зберігаємо їх як "в очікуванні" і надсилаємо код на email.
+  // Акаунт (users/profiles) ще не створюється — лише після /api/auth/register/verify.
+  router.post('/api/auth/register', registerRateLimiter, registerTargetRateLimiter, async (req, res) => {
     try {
       if (!jwtSecret) return res.status(500).json({ error: 'JWT_SECRET is not configured' });
 
@@ -120,7 +149,7 @@ export function createAuthRouter({ prisma, requireAuth, optionalAuth }) {
 
       const existingUser = await prisma.user.findUnique({ where: { email } });
       if (existingUser) {
-        return res.status(409).json({ error: 'A user with this email already exists' });
+        return res.status(409).json({ error: 'Схоже, такий акаунт вже існує. Спробуйте увійти або відновити пароль.' });
       }
 
       const existingPhone = await prisma.profile.findFirst({
@@ -128,25 +157,119 @@ export function createAuthRouter({ prisma, requireAuth, optionalAuth }) {
         select: { user_id: true },
       });
       if (existingPhone) {
-        return res.status(409).json({ error: 'A user with this phone already exists' });
+        return res.status(409).json({ error: 'Схоже, акаунт із цим номером телефону вже існує. Спробуйте увійти або відновити пароль.' });
       }
 
-      const user = await prisma.user.create({
-        data: {
-          id: crypto.randomUUID(),
+      const code = createNumericCode(6);
+      const codeHash = hashResetToken(code);
+      const expiresAt = new Date(Date.now() + registrationCodeTtlMinutes * 60 * 1000);
+      const passwordHash = await hashPassword(password);
+
+      // upsert: повторний виклик з тим самим email (напр. "надіслати код ще раз") оновлює дані й код
+      await prisma.pendingRegistration.upsert({
+        where: { email },
+        create: {
           email,
-          password_hash: await hashPassword(password),
-          is_admin: false,
-          profile: {
-            create: {
-              first_name: firstName,
-              last_name: lastName,
-              phone: phone || null,
+          phone,
+          first_name: firstName,
+          last_name: lastName,
+          password_hash: passwordHash,
+          code_hash: codeHash,
+          expires_at: expiresAt,
+        },
+        update: {
+          phone,
+          first_name: firstName,
+          last_name: lastName,
+          password_hash: passwordHash,
+          code_hash: codeHash,
+          attempts: 0,
+          expires_at: expiresAt,
+        },
+      });
+
+      deliverRegistrationCode({ email, code }).catch((error) => {
+        console.error('[auth] Не вдалося надіслати код підтвердження:', error?.message || error);
+      });
+
+      const debug = debugRegistrationCodeEnabled ? { code, expiresAt: expiresAt.toISOString() } : null;
+
+      return res.json({
+        ok: true,
+        email,
+        ttlMinutes: registrationCodeTtlMinutes,
+        message: `Код підтвердження надіслано на ${email}. Введіть його протягом ${registrationCodeTtlMinutes} хв.`,
+        debug,
+      });
+    } catch (error) {
+      console.error('[server] register error:', error);
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to register user') });
+    }
+  });
+
+  // Крок 2: підтвердження коду — лише тут створюється реальний акаунт.
+  router.post('/api/auth/register/verify', registerVerifyRateLimiter, registerVerifyTargetRateLimiter, async (req, res) => {
+    try {
+      if (!jwtSecret) return res.status(500).json({ error: 'JWT_SECRET is not configured' });
+
+      const email = normalizeEmail(req.body?.email);
+      const code = String(req.body?.code || '').trim();
+      if (!email || !code) return res.status(400).json({ error: 'Email і код обов’язкові' });
+
+      const pending = await prisma.pendingRegistration.findUnique({ where: { email } });
+      if (!pending) {
+        return res.status(400).json({ error: 'Код не знайдено або реєстрацію не розпочато. Зареєструйтесь ще раз.' });
+      }
+
+      if (new Date(pending.expires_at).getTime() <= Date.now()) {
+        await prisma.pendingRegistration.delete({ where: { email } }).catch(() => {});
+        return res.status(400).json({ error: 'Код прострочено. Зареєструйтесь ще раз.' });
+      }
+
+      if (pending.attempts >= REGISTRATION_CODE_MAX_ATTEMPTS) {
+        await prisma.pendingRegistration.delete({ where: { email } }).catch(() => {});
+        return res.status(429).json({ error: 'Забагато невдалих спроб. Зареєструйтесь ще раз.' });
+      }
+
+      const codeHash = hashResetToken(code);
+      const providedHashBuffer = Buffer.from(codeHash);
+      const storedHashBuffer = Buffer.from(pending.code_hash);
+      const codeMatches = providedHashBuffer.length === storedHashBuffer.length
+        && crypto.timingSafeEqual(providedHashBuffer, storedHashBuffer);
+
+      if (!codeMatches) {
+        await prisma.pendingRegistration.update({ where: { email }, data: { attempts: { increment: 1 } } });
+        return res.status(400).json({ error: 'Невірний код' });
+      }
+
+      let user;
+      try {
+        user = await prisma.user.create({
+          data: {
+            id: crypto.randomUUID(),
+            email: pending.email,
+            password_hash: pending.password_hash,
+            is_admin: false,
+            profile: {
+              create: {
+                first_name: pending.first_name,
+                last_name: pending.last_name,
+                phone: pending.phone || null,
+              },
             },
           },
-        },
-        include: { profile: true },
-      });
+          include: { profile: true },
+        });
+      } catch (error) {
+        // гонка: хтось встиг зареєструватися з цим email/телефоном, поки код очікував підтвердження
+        if (error?.code === 'P2002') {
+          await prisma.pendingRegistration.delete({ where: { email } }).catch(() => {});
+          return res.status(409).json({ error: 'Схоже, такий акаунт вже існує. Спробуйте увійти або відновити пароль.' });
+        }
+        throw error;
+      }
+
+      await prisma.pendingRegistration.delete({ where: { email } }).catch(() => {});
 
       const token = await signToken({
         sub: user.id,
@@ -159,8 +282,8 @@ export function createAuthRouter({ prisma, requireAuth, optionalAuth }) {
       setSessionCookies(res, token);
       return res.json(toAuthPayload(user));
     } catch (error) {
-      console.error('[server] register error:', error);
-      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to register user') });
+      console.error('[server] register verify error:', error);
+      return res.status(500).json({ error: publicErrorMessage(error, 'Failed to verify registration code') });
     }
   });
 

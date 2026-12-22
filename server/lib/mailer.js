@@ -64,4 +64,24 @@ async function sendPasswordResetEmail({ to, resetUrl, ttlMinutes }) {
   return sendMail({ to, subject, text, html });
 }
 
-export { isMailConfigured, sendMail, sendPasswordResetEmail };
+async function sendRegistrationCodeEmail({ to, code, ttlMinutes }) {
+  const subject = 'Код підтвердження — Мобі-Люкс';
+  const text = [
+    'Щоб підтвердити реєстрацію на сайті Мобі-Люкс, введіть код:',
+    '',
+    code,
+    '',
+    `Код діє ${ttlMinutes} хв. Якщо ви не реєструвались — просто проігноруйте цей лист.`,
+  ].join('\n');
+  const safeCode = escapeHtml(code);
+  const html = `
+    <div style="font-family:Inter,Arial,sans-serif;font-size:15px;color:#111;line-height:1.5">
+      <p>Щоб підтвердити реєстрацію на сайті <b>Мобі-Люкс</b>, введіть цей код на сторінці реєстрації:</p>
+      <p style="font-size:32px;font-weight:800;letter-spacing:6px;color:#ff5722;margin:16px 0">${safeCode}</p>
+      <p style="color:#555">Код діє ${ttlMinutes} хв.</p>
+      <p style="color:#555">Якщо ви не реєструвались — просто проігноруйте цей лист.</p>
+    </div>`;
+  return sendMail({ to, subject, text, html });
+}
+
+export { isMailConfigured, sendMail, sendPasswordResetEmail, sendRegistrationCodeEmail };

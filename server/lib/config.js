@@ -8,7 +8,8 @@ import { PHYSICAL_STORES } from '../config/stores.js';
 dotenv.config({ path: '.env.local' });
 dotenv.config();
 
-const serverPort = Number(process.env.PAYMENT_SERVER_PORT || 8787);
+// PORT — стандартна змінна, через яку Phusion Passenger (cPanel) повідомляє порт застосунку.
+const serverPort = Number(process.env.PAYMENT_SERVER_PORT || process.env.PORT || 8787);
 const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
 const novaPoshtaApiKey = process.env.NOVA_POSHTA_API_KEY;
 const jwtSecret = process.env.JWT_SECRET;
@@ -52,6 +53,7 @@ const statusWhitelist = new Set([
   ORDER_STATUS_ERROR,
 ]);
 const resetTokenTtlMinutes = Number(process.env.PASSWORD_RESET_TTL_MINUTES || 30);
+const registrationCodeTtlMinutes = Number(process.env.REGISTRATION_CODE_TTL_MINUTES || 15);
 const emailRegex = /^\S+@\S+\.\S+$/;
 const isProduction = process.env.NODE_ENV === 'production';
 if (isProduction) {
@@ -69,6 +71,9 @@ if (isProduction) {
 }
 // Діагностика скидання пароля (токен у відповіді API / посилання в консолі). Лише явно і лише поза production.
 const debugPasswordResetEnabled = !isProduction && String(process.env.ENABLE_DEBUG_RESET || '').trim().toLowerCase() === 'true';
+// Те саме для коду підтвердження реєстрації (поки SMTP не налаштовано локально) — лише поза production.
+const debugRegistrationCodeEnabled = !isProduction
+  && String(process.env.ENABLE_DEBUG_REGISTER || process.env.ENABLE_DEBUG_RESET || '').trim().toLowerCase() === 'true';
 
 // TRUST_PROXY: скільки reverse-proxy стоїть перед Node (1 для nginx). Порожньо/0/false — заголовку X-Forwarded-For не вірити.
 function parseTrustProxy(rawValue) {
@@ -118,9 +123,11 @@ export {
   onlinePaymentMethodKeys,
   statusWhitelist,
   resetTokenTtlMinutes,
+  registrationCodeTtlMinutes,
   emailRegex,
   isProduction,
   debugPasswordResetEnabled,
+  debugRegistrationCodeEnabled,
   trustProxy,
   jwtSecretKey,
   telegramBotToken,
