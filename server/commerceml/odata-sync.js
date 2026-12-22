@@ -2,7 +2,7 @@
  * Синхронізація з 1С через OData-сторінки, які надсилає агент із сервера 1С
  * (scripts/onec-agent.ps1). Агент читає OData локально й передає сторінки сюди:
  *
- *   begin(kind)           -> відкриває сесію (kind: catalog | stock)
+ *   begin(kind)           -> відкриває сесію (kind: catalog | stock | prices)
  *   addPage(sync, json)   -> одна сторінка відповіді OData ({ "value": [...] })
  *   commit(sync, expected) -> застосовує дані, лише якщо отримано рівно expected рядків
  *
@@ -12,12 +12,12 @@
 import crypto from 'node:crypto';
 import { ONEC_SYNC_ROOT_GROUPS, ONEC_WAREHOUSE_TO_STORE } from '../config/stores.js';
 import { recomputeAggregates } from './aggregates.js';
-import { applyCatalog, ensureStores, groupChain } from './importer.js';
+import { applyCatalog, applyPrices, ensureStores, groupChain } from './importer.js';
 
 const ZERO_GUID = '00000000-0000-0000-0000-000000000000';
 const SESSION_TTL_MS = 60 * 60 * 1000;
 const WRITE_CHUNK = 2000;
-const KINDS = new Set(['catalog', 'stock']);
+const KINDS = new Set(['catalog', 'stock', 'prices']);
 
 function httpError(status, message) {
   return Object.assign(new Error(message), { status });
@@ -40,7 +40,7 @@ export function createOneCSyncService({ prisma, logger = console }) {
   }
 
   async function begin(kind) {
-    if (!KINDS.has(kind)) throw httpError(400, 'kind must be catalog or stock');
+    if (!KINDS.has(kind)) throw httpError(400, 'kind must be catalog, stock or prices');
     cleanup();
     const session = {
       id: crypto.randomUUID(),
@@ -50,6 +50,8 @@ export function createOneCSyncService({ prisma, logger = console }) {
       received: 0,
       rows: [],
       stock: new Map(),
+      priceBase: new Map(),
+      priceLowest: new Map(),
       productByRef: null,
       skipped: { unmappedWarehouse: 0, unknownProduct: 0, noStock: 0 },
     };
@@ -80,12 +82,27 @@ export function createOneCSyncService({ prisma, logger = console }) {
     else session.stock.set(key, { offerRef, storeId, productId, quantity });
   }
 
+  function addPriceRow(session, row) {
+    const price = Number(row['Цена']);
+    if (!(price > 0)) return;
+    const productRef = normalizeRef(row['Номенклатура_Key']);
+    if (!productRef) return;
+    const characteristic = normalizeRef(row['Характеристика_Key']);
+    if (!characteristic || characteristic === ZERO_GUID) {
+      session.priceBase.set(productRef, price);
+    } else {
+      const current = session.priceLowest.get(productRef);
+      if (current == null || price < current) session.priceLowest.set(productRef, price);
+    }
+  }
+
   async function addPage(id, payload) {
     const session = getSession(id);
     const rows = Array.isArray(payload?.value) ? payload.value : [];
     session.received += rows.length;
     if (session.kind === 'catalog') for (const row of rows) session.rows.push(row);
-    else for (const row of rows) addStockRow(session, row);
+    else if (session.kind === 'stock') for (const row of rows) addStockRow(session, row);
+    else for (const row of rows) addPriceRow(session, row);
     return { received: session.received };
   }
 
@@ -144,13 +161,23 @@ export function createOneCSyncService({ prisma, logger = console }) {
     return { units: rows.reduce((sum, r) => sum + r.quantity, 0), positions: rows.length, removed };
   }
 
+  async function commitPrices(session) {
+    const priceByRef = new Map(session.priceBase);
+    for (const [ref, price] of session.priceLowest) if (!priceByRef.has(ref)) priceByRef.set(ref, price);
+    return applyPrices(prisma, priceByRef);
+  }
+
   async function commit(id, expected) {
     const session = getSession(id);
     sessions.delete(session.id);
     if (expected != null && expected !== '' && Number(expected) !== session.received) {
       throw httpError(409, `Received ${session.received} rows, expected ${expected}; nothing was applied`);
     }
-    const result = session.kind === 'catalog' ? await commitCatalog(session) : await commitStock(session);
+    const result = session.kind === 'catalog'
+      ? await commitCatalog(session)
+      : session.kind === 'stock'
+        ? await commitStock(session)
+        : await commitPrices(session);
     const summary = { kind: session.kind, received: session.received, ...result };
     if (session.kind === 'stock') summary.skipped = session.skipped;
     logger.log?.('[1c-sync] committed', summary);

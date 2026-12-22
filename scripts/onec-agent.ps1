@@ -94,6 +94,14 @@ $sources = @{
     Filter = 'КоличествоBalance gt 0'
     OrderBy = 'Организация_Key,СтруктурнаяЕдиница,СчетУчета_Key,Номенклатура_Key,Характеристика_Key,Партия_Key,ЗаказПокупателя_Key,ЗаказНаПроизводство_Key'
   }
+  prices = @{
+    Path   = "InformationRegister_ЦеныНоменклатуры/SliceLast()"
+    Select = "Номенклатура_Key,Характеристика_Key,Цена"
+    Marker = '"Номенклатура_Key"'
+    # лише роздрібна ціна магазинів Городенки (вид цін "Роздрібна Городенка"), не опт і не Львів
+    Filter = "ВидЦен_Key eq guid'391d8912-31cc-11e8-80d6-e0d55e4092ea'"
+    OrderBy = 'Номенклатура_Key'
+  }
 }
 
 function Sync-Kind([string]$kind) {
