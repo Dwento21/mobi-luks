@@ -29,9 +29,8 @@ export const ONEC_ROOT_GROUP_TO_CATEGORY = Object.freeze({
 
 /**
  * Кореневі групи номенклатури 1С, що потрапляють на сайт (малі літери).
- * v1: лише телефони. Щоб додати аксесуари, додайте сюди 'аксесуари'.
  */
-export const ONEC_SYNC_ROOT_GROUPS = Object.freeze(['телефони']);
+export const ONEC_SYNC_ROOT_GROUPS = Object.freeze(['телефони', 'аксесуари']);
 
 /** Ховати з каталогу імпортовані товари без залишку в магазинах. */
 export const HIDE_OUT_OF_STOCK_PRODUCTS = true;
